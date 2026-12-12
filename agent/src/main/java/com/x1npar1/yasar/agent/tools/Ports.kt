@@ -11,6 +11,9 @@ sealed interface ContactMatch {
     data class Ambiguous(val options: List<Contact>) : ContactMatch
 
     data object NotFound : ContactMatch
+
+    /** READ_CONTACTS is not granted, so nothing could be searched. */
+    data object NoPermission : ContactMatch
 }
 
 interface ContactResolver {

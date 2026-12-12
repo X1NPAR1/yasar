@@ -20,6 +20,11 @@ Ayrıntı: `docs/EVAL_REPORT.md` (onaysız riskli işlem: 0, çevrimdışı ayr�
 | Tüm ayar ekranları açılıyor | ✅ |
 | Release APK (R8 küçültülmüş) açılış ve servis başlatma | ✅ |
 | Otomatik güncelleme: 1.0.9 kuruldu → GitHub'daki v1.1.0 bulundu, indirildi, imza doğrulandı, kuruldu; ses ve erişilebilirlik servisleri kendiliğinden yeniden başladı | ✅ |
+| v1.2.0: 1.1.0 üzerine kurulum, veritabanı geçişi (v1→v2) sorunsuz | ✅ |
+| "Kocacım'a WhatsApp'tan şunu yaz Mehmet bana on lira gönder" → "Kocam ❤️, 0532 123 45 67 kişisine ... yazayım mı?" (çevrimdışı mod) | ✅ |
+| Yeni sohbet + sohbet geçmişi listesi | ✅ |
+| Zorla durdurma sonrası erişilebilirliğin kendiliğinden geri açılması (WRITE_SECURE_SETTINGS ile) | ✅ |
+| agent ConversationFixesTest (hitap eşleştirme, metin araç çağrısı kurtarma, alıcı/metin ayrımı) | 5/5 ✅ |
 
 Ekran görüntüleri: `docs/screenshots/`.
 

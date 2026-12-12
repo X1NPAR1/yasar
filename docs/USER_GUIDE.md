@@ -35,6 +35,20 @@ Ayarlar > Hesaplar'a Gemini (aistudio.google.com) ve/veya NVIDIA (build.nvidia.c
 - **Kullanım:** sağlayıcı ve model bazında istek ve token sayıları
 - **Gizlilik:** tüm verileri sil
 
+## Sohbetler
+- Üstteki **+** yeni sohbet açar ("yeni sohbet" demek de olur); saat simgesi eski sohbetleri listeler. Birine dokunarak devam edebilir, çöp kutusuyla silebilirsin.
+- Yaşar aynı sohbetteki son konuşmaları hatırlar.
+
+## Rehber ve hitaplar
+"Kocacım'a yaz", "anneciğimi ara" gibi hitaplar rehberdeki "Kocam", "Eşim", "Annem" kayıtlarıyla eşleşir. Yaşar göndermeden önce kişiyi ve numarasını okuyup onay ister. Rehber izni gerekir.
+
+## Erişilebilirlik kapanıyorsa
+Uygulamayı "zorla durdur"mak veya RAM temizleyiciler Android'in erişilebilirlik iznini kapatmasına yol açar. Kalıcı çözüm için bilgisayardan bir kez:
+```
+adb shell pm grant com.x1npar1.yasar android.permission.WRITE_SECURE_SETTINGS
+```
+Bundan sonra Yaşar her açılışta izni kendisi geri açar. Android 13+ izin açılmıyorsa: Ayarlar > Uygulamalar > YAŞAR > ⋮ > "Kısıtlanmış ayarlara izin ver".
+
 ## Otomatik güncelleme
 YAŞAR yeni sürümleri GitHub'dan kendisi kontrol eder (6 saatte bir) ve kurar. Ana ekranda bir güncelleme kartı görünür.
 - İlk seferde **İzin ver** düğmesine basın ve "Bu kaynaktan yüklemeye izin ver"i açın. Android bir kez kurulum onayı ister.

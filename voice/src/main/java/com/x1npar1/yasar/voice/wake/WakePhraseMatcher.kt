@@ -20,7 +20,8 @@ class WakePhraseMatcher(
     private val sensitivity: Float,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val wake = wakePhrases.map(::norm).filter { it.isNotBlank() }
+    // Always-on acoustic variants of "Hey Yaşar" the small Turkish model tends to hear, on top of the user's list.
+    private val wake = (wakePhrases + BUILTIN_VARIANTS).map(::norm).filter { it.isNotBlank() }.distinct()
     private val stop = stopPhrases.map(::norm).filter { it.isNotBlank() }
 
     /** Grammar for Vosk: every phrase plus [unk] so that other speech maps to garbage instead of a false wake. */
@@ -29,7 +30,7 @@ class WakePhraseMatcher(
         return phrases.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
     }
 
-    val minConfidence: Double get() = (0.95 - sensitivity * 0.55).coerceIn(0.3, 0.95)
+    val minConfidence: Double get() = (0.85 - sensitivity * 0.6).coerceIn(0.25, 0.9)
 
     fun onPartial(raw: String): WakeHit {
         if (sensitivity < PARTIAL_THRESHOLD) return WakeHit.NONE
@@ -60,6 +61,8 @@ class WakePhraseMatcher(
     private fun norm(s: String) = s.lowercase(java.util.Locale.forLanguageTag("tr")).trim().replace(Regex("\\s+"), " ")
 
     private companion object {
-        const val PARTIAL_THRESHOLD = 0.7f
+        // Partial results make waking feel instant; only the most conservative setting waits for the final result.
+        const val PARTIAL_THRESHOLD = 0.3f
+        val BUILTIN_VARIANTS = listOf("hey yaşar", "hay yaşar", "he yaşar", "ey yaşar", "hey yaşa", "hey yaşam")
     }
 }

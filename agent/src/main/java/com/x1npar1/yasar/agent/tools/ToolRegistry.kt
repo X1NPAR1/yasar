@@ -10,6 +10,8 @@ class ToolRegistry(val tools: List<AgentTool> = defaultTools()) {
 
     fun specs() = tools.map { it.spec() }
 
+    fun names(): Set<String> = byName.keys
+
     companion object {
         fun defaultTools(): List<AgentTool> =
             listOf(

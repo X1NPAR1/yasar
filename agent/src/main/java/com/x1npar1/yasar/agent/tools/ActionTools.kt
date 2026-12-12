@@ -18,6 +18,14 @@ private fun ready(
 ) = Prepared.Ready(risk, confirm, run)
 
 /** Resolves a contact or asks which one; shared by messaging and call tools (prompt §2.3 "emin değilse sorar"). */
+/** "Kocacım ❤️, 0532 123 45 67": the number is read out so the user can tell look-alike entries apart. */
+internal fun Contact.spoken(): String {
+    val d = phone.filter { it.isDigit() }
+    val local = if (d.startsWith("90") && d.length == 12) "0" + d.drop(2) else d
+    val grouped = if (local.length == 11) "${local.take(4)} ${local.substring(4, 7)} ${local.substring(7, 9)} ${local.takeLast(2)}" else phone
+    return if (name.filter { it.isDigit() } == d) grouped else "$name, $grouped"
+}
+
 internal suspend fun resolveContact(
     query: String,
     ctx: ToolContext,
@@ -25,7 +33,12 @@ internal suspend fun resolveContact(
     when (val m = ctx.contacts.resolve(query)) {
         is ContactMatch.Unique -> m.contact to null
         is ContactMatch.Ambiguous ->
-            null to Prepared.Clarify("${m.options.size} tane \"$query\" var: ${m.options.take(4).joinToString(" mı, ") { it.name }} mı?")
+            null to
+                Prepared.Clarify(
+                    "Rehberde birden fazla eşleşme var: " +
+                        m.options.take(4).mapIndexed { i, c -> "${i + 1}. ${c.spoken()}" }.joinToString(", ") + ". Hangisi?",
+                )
+        ContactMatch.NoPermission -> null to Prepared.Fail("Rehbere erişim iznim yok. YAŞAR'ı açıp İzinler'den Rehber iznini ver.")
         ContactMatch.NotFound ->
             // Raw numbers, including short emergency/service numbers such as 112 or 155.
             if (query.filter { it.isDigit() }.length >= 3 && query.all { it.isDigit() || it in "+ ()-" }) {
@@ -64,7 +77,7 @@ class SendWhatsAppTool : AgentTool {
         val (c, p) = resolveContact(q, ctx)
         if (p != null) return p
         val contact = c!!
-        return ready(RiskLevel.HIGH, "${contact.name} kişisine WhatsApp'tan \"$text\" mesajını göndereyim mi?") {
+        return ready(RiskLevel.HIGH, "${contact.spoken()} kişisine WhatsApp'tan \"$text\" yazayım mı?") {
             when (val open = ctx.system.openWhatsAppChat(contact.phone, text)) {
                 is Outcome.Err -> ToolResult(false, open.message)
                 is Outcome.Ok -> tapSendAndVerify(ctx, text, contact.name)
@@ -77,6 +90,16 @@ class SendWhatsAppTool : AgentTool {
         text: String,
         who: String,
     ): ToolResult {
+        if (!ctx.device.isReady) {
+            return ToolResult(
+                false,
+                "Sohbeti mesajla açtım ama Erişilebilirlik izni kapalı olduğu için Gönder'e basamadım. Gönder'e sen bas; " +
+                    "otomatik gönderim için YAŞAR'da Erişilebilirlik iznini aç.",
+                observe = false,
+                terminal = true,
+                sideEffect = RiskLevel.HIGH,
+            )
+        }
         // Wait for the chat to load with the pre-filled message, then press the send landmark.
         repeat(10) {
             delay(600)
@@ -115,7 +138,7 @@ class SendSmsTool : AgentTool {
         val text = args.string("text") ?: return Prepared.Clarify("Ne yazayım?")
         val (c, p) = resolveContact(args.string("contact") ?: return Prepared.Fail("contact gerekli"), ctx)
         if (p != null) return p
-        return ready(RiskLevel.HIGH, "${c!!.name} kişisine \"$text\" SMS'ini göndereyim mi?") {
+        return ready(RiskLevel.HIGH, "${c!!.spoken()} kişisine \"$text\" SMS'ini göndereyim mi?") {
             ctx.system.sendSms(c.phone, text).toResult(observe = false, sideEffect = RiskLevel.HIGH)
         }
     }
@@ -133,7 +156,7 @@ class CallTool : AgentTool {
         val (c, p) = resolveContact(args.string("contact") ?: return Prepared.Fail("contact gerekli"), ctx)
         if (p != null) return p
         val isEmergency = c!!.phone.filter(Char::isDigit) in setOf("112", "155", "156", "110", "911")
-        return ready(RiskLevel.HIGH, if (isEmergency) "Acil numara ${c.phone} aranacak, emin misin?" else "${c.name} aransın mı?") {
+        return ready(RiskLevel.HIGH, if (isEmergency) "Acil numara ${c.phone} aranacak, emin misin?" else "${c.spoken()} aransın mı?") {
             ctx.system.call(c.phone).toResult(observe = false, sideEffect = RiskLevel.HIGH)
         }
     }

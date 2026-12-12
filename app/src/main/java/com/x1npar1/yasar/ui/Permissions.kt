@@ -36,6 +36,23 @@ object Permissions {
         return TextUtils.SimpleStringSplitter(':').apply { setString(enabled) }.any { it.equals(me, true) }
     }
 
+    /**
+     * Android removes an app's accessibility service from the enabled list when the app is force-stopped (RAM
+     * cleaners and OEM battery managers do this). If the user granted WRITE_SECURE_SETTINGS once over adb, put
+     * it back silently. Returns true when the service is (now) enabled.
+     */
+    fun restoreAccessibility(ctx: Context): Boolean {
+        if (accessibilityEnabled(ctx)) return true
+        if (ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+        val me = ComponentName(ctx, YasarAccessibilityService::class.java).flattenToString()
+        val current = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        return runCatching {
+            Settings.Secure.putString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, listOf(current, me).filter { it.isNotBlank() }.joinToString(":"))
+            Settings.Secure.putInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            true
+        }.getOrDefault(false)
+    }
+
     fun notificationListenerEnabled(ctx: Context): Boolean {
         val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
         return flat.contains(ComponentName(ctx, YasarNotificationListener::class.java).flattenToString())

@@ -110,7 +110,7 @@ class AgentLoop(
         for (step in 1..settings.maxAgentSteps) {
             compactOldScreens(messages)
             val wantsVision = messages.lastOrNull()?.imagePngBase64 != null
-            val response =
+            var response =
                 try {
                     model.complete(LlmRequest(messages.toList(), registry.specs()), if (screen == null && step == 1) TaskKind.CHAT else TaskKind.AUTOMATION)
                 } catch (e: AllProvidersExhaustedException) {
@@ -128,7 +128,14 @@ class AgentLoop(
             tokensOut += response.outputTokens
 
             if (response.toolCalls.isEmpty()) {
-                val answer = response.text?.trim().orEmpty().ifEmpty { "Tamam." }
+                val recovered = TextToolCallParser.parse(response.text, registry.names())
+                if (recovered.isNotEmpty()) {
+                    response = response.copy(text = null, toolCalls = recovered)
+                }
+            }
+            if (response.toolCalls.isEmpty()) {
+                val raw = response.text?.trim().orEmpty()
+                val answer = if (raw.isEmpty() || TextToolCallParser.looksLikeCode(raw)) "Tamam." else raw
                 user.say(answer)
                 return AgentOutcome(true, answer, step, calls, risky, tokensIn, tokensOut, vision)
             }

@@ -100,11 +100,14 @@ class VoiceSession
         private var agentJob: Job? = null
         private var uiConfirm: CompletableDeferred<Boolean>? = null
         private var bargedIn = false
-        private val history = ArrayDeque<ChatMessage>()
-        private var lastInteraction = 0L
+        private val mutableConversation = MutableStateFlow(0L)
+
+        /** Conversation new messages go to; the home screen shows it and the agent gets its recent turns. */
+        val conversation: StateFlow<Long> = mutableConversation.asStateFlow()
         private var focus: AudioFocusRequest? = null
 
         init {
+            scope.launch { mutableConversation.value = messages.latestConversation() ?: System.currentTimeMillis() }
             scope.launch { EmergencyStop.requests.collect { stopAll("acil durdurma: $it") } }
             scope.launch {
                 router.events.collect { e ->
@@ -117,6 +120,17 @@ class VoiceSession
         }
 
         val isActive get() = sessionJob?.isActive == true
+
+        /** Starts an empty conversation; earlier ones stay in the history list. */
+        fun newConversation() {
+            mutableConversation.value = System.currentTimeMillis()
+            mutableUi.update { it.copy(userText = "", reply = "", steps = emptyList()) }
+        }
+
+        fun openConversation(id: Long) {
+            mutableConversation.value = id
+            mutableUi.update { it.copy(userText = "", reply = "", steps = emptyList()) }
+        }
 
         /** Called by the wake engine or the notification "Dinle" action. */
         fun onWake() {
@@ -174,9 +188,18 @@ class VoiceSession
             s: YasarSettings,
         ) {
             mutableUi.update { it.copy(userText = command, partial = "", reply = "", steps = emptyList(), state = AssistantState.THINKING) }
-            if (s.keepHistory) messages.insert(MessageEntity(role = "user", text = command))
-            if (System.currentTimeMillis() - lastInteraction > HISTORY_RESET_MS) history.clear()
-            lastInteraction = System.currentTimeMillis()
+            if (NEW_CHAT.matches(command.lowercase(java.util.Locale.forLanguageTag("tr")).trim().trimEnd('.', '!'))) {
+                newConversation()
+                channel.say("Yeni bir sohbet açtım.")
+                return
+            }
+            val convo = conversation.value
+            // Recent turns of this conversation, oldest first, so "ona da yaz", "az önceki" can be resolved.
+            val history =
+                messages.lastOf(convo, HISTORY_TURNS).reversed().map {
+                    ChatMessage(if (it.role == "user") Role.USER else Role.ASSISTANT, it.text)
+                }
+            if (s.keepHistory) messages.insert(MessageEntity(role = "user", text = command, conversationId = convo))
 
             val expanded = expandMacro(command)
             val started = System.currentTimeMillis()
@@ -184,11 +207,8 @@ class VoiceSession
             agentJob =
                 scope.launch {
                     val outcome =
-                        agents.create().run(expanded, channel, s, history.toList()) { e -> onAgentEvent(e) }
-                    history += ChatMessage(Role.USER, command)
-                    history += ChatMessage(Role.ASSISTANT, outcome.summary)
-                    while (history.size > 12) history.removeFirst()
-                    if (s.keepHistory) messages.insert(MessageEntity(role = "assistant", text = outcome.summary))
+                        agents.create().run(expanded, channel, s, history) { e -> onAgentEvent(e) }
+                    if (s.keepHistory) messages.insert(MessageEntity(role = "assistant", text = outcome.summary, conversationId = convo))
                     tasks.insert(TaskLogEntity(command = command, steps = outcome.steps, success = outcome.success, summary = outcome.summary, durationMs = System.currentTimeMillis() - started))
                 }
             agentJob?.join()
@@ -353,7 +373,8 @@ class VoiceSession
         }
 
         private companion object {
-            const val HISTORY_RESET_MS = 10 * 60_000L
+            const val HISTORY_TURNS = 12
+            val NEW_CHAT = Regex("^(yeni sohbet( aç| başlat)?|sohbeti (sıfırla|temizle)|yeni konuşma( başlat)?)$")
             const val CONFIRM_TIMEOUT_MS = 7_000L
             const val STT_GRACE_MS = 1_500L
             const val PANEL_YIELD_MS = 450L

@@ -20,7 +20,39 @@ import javax.inject.Singleton
 
 /** Pure matching logic, unit-tested separately from the ContentResolver query. */
 object ContactMatcher {
-    private val suffix = Regex("(['’]?(y?[ıiuü]|y?[ae]|n[ıiuü]n|[dt][ae]n?|[dt][ae]|l[ae]|y?l[ae]))$")
+    // Applied to ASCII-folded text (TurkishText.normalize): case endings, then possessive, then diminutive.
+    private val caseEnding = Regex("(n[iu]n|[dt][ae]n|[dt][ae]|y?l[ae]|y?[iu]|y?[ae]|n[ae])$")
+    private val possessive = Regex("(imiz|umuz|[iu]m|m)$")
+    private val diminutive = Regex("(c[iu]g[iu]m|c[ie]g[ie]m|cag[iu]m|c[iu]m|c[iu]k)$")
+
+    /** Relationship words people use instead of names; a contact saved as any member of the group matches. */
+    private val relations =
+        listOf(
+            setOf("koca", "esim", "hayat", "hayatim", "ask", "askim", "sevgili", "bey", "hubby", "husband"),
+            setOf("kari", "esim", "hayat", "hayatim", "ask", "askim", "sevgili", "hanim", "wife"),
+            setOf("anne", "ana", "annis", "mom", "mama", "valide"),
+            setOf("baba", "babis", "dad", "peder"),
+            setOf("kardes", "abi", "abla", "bro", "sis"),
+            setOf("dede", "dedis"),
+            setOf("nine", "babaanne", "anneanne", "nene"),
+        )
+
+    /** "Kocacım'a" → {kocacima, kocacim, kocaci, koca}; never shorter than 3 letters. */
+    fun stems(word: String): Set<String> {
+        val out = linkedSetOf<String>()
+        var w = TurkishText.normalize(word.replace(Regex("['’]"), "")).replace(" ", "")
+        out += w
+        for (r in listOf(caseEnding, diminutive, possessive)) {
+            val cut = w.replace(r, "")
+            if (cut.length >= 3 && cut != w) {
+                w = cut
+                out += w
+            }
+        }
+        return out.filter { it.length >= 3 }.toSet()
+    }
+
+    private fun related(stems: Set<String>): Set<String> = relations.filter { g -> stems.any { it in g } }.flatten().toSet()
 
     fun match(
         query: String,
@@ -28,20 +60,34 @@ object ContactMatcher {
     ): ContactMatch {
         val raw = query.trim()
         if (raw.isEmpty()) return ContactMatch.NotFound
-        val candidates = listOf(raw, raw.replace(suffix, "")).distinct()
-        for (q in candidates) {
-            val nq = TurkishText.normalize(q)
-            val exact = contacts.filter { TurkishText.normalize(it.name) == nq }.distinctBy { it.phone.takeLast(10) }
-            if (exact.size == 1) return ContactMatch.Unique(exact.first())
-            if (exact.size > 1) return ContactMatch.Ambiguous(exact)
-            val byWord = contacts.filter { c -> TurkishText.normalize(c.name).split(' ').any { it == nq } || TurkishText.normalize(c.name).startsWith("$nq ") }
-                .distinctBy { it.name }
-            if (byWord.size == 1) return ContactMatch.Unique(byWord.first())
-            if (byWord.size > 1) return ContactMatch.Ambiguous(byWord)
+        val nq = TurkishText.normalize(raw.replace(Regex("['’]"), ""))
+        val exact = contacts.filter { TurkishText.normalize(it.name) == nq }.distinctBy { it.phone.takeLast(10) }
+        if (exact.size == 1) return ContactMatch.Unique(exact.first())
+        if (exact.size > 1) return ContactMatch.Ambiguous(exact)
+
+        // Word/stem level: "kocacım" matches "Kocam ❤️", "Kocişim", "Ahmet Koca"; "ali'ye" matches "Ali Veli".
+        val qWords = raw.split(' ').filter { it.isNotBlank() }
+        val qStems = qWords.flatMap { stems(it) }.toSet()
+        val qRelated = related(qStems)
+        val scored =
+            contacts.mapNotNull { c ->
+                val cStems = c.name.split(' ').flatMap { stems(it) }.toSet()
+                when {
+                    qWords.size > 1 && qStems.isNotEmpty() && qWords.all { w -> stems(w).any { it in cStems } } -> c to 3
+                    qStems.any { it in cStems } -> c to 2
+                    qRelated.isNotEmpty() && related(cStems).any { it in qRelated } -> c to 1
+                    else -> null
+                }
+            }
+        val best = scored.maxOfOrNull { it.second }
+        if (best != null) {
+            val top = scored.filter { it.second == best }.map { it.first }.distinctBy { it.phone.filter(Char::isDigit).takeLast(10) }
+            return if (top.size == 1) ContactMatch.Unique(top.first()) else ContactMatch.Ambiguous(top)
         }
-        val q = raw.replace(suffix, "")
+
+        val q = qStems.minByOrNull { it.length } ?: nq
         val fuzzy =
-            contacts.map { c -> c to (listOf(c.name) + c.name.split(' ')).maxOf { TurkishText.similarity(q, it) } }
+            contacts.map { c -> c to (listOf(c.name) + c.name.split(' ')).maxOf { maxOf(TurkishText.similarity(q, it), TurkishText.similarity(nq, it)) } }
                 .filter { it.second >= 0.75 }
                 .sortedByDescending { it.second }
                 .distinctBy { it.first.name }
@@ -62,6 +108,9 @@ class AndroidContactResolver
     ) : ContactResolver {
         override suspend fun resolve(query: String): ContactMatch =
             withContext(Dispatchers.IO) {
+                if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    return@withContext ContactMatch.NoPermission
+                }
                 val all = loadContacts()
                 // User-defined nicknames ("annem", "kanka") win over name matching.
                 val aliasKey = TurkishText.normalize(query)

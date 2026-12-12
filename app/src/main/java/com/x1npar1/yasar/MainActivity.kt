@@ -1,5 +1,7 @@
 package com.x1npar1.yasar
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -103,7 +105,39 @@ class MainActivity : ComponentActivity() {
         onPermissions: () -> Unit,
     ) {
         val ui by session.ui.collectAsStateWithLifecycle()
-        val msgs by messages.recent(100).collectAsStateWithLifecycle(initialValue = emptyList())
+        val convo by session.conversation.collectAsStateWithLifecycle()
+        val msgs by remember(convo) { messages.inConversation(convo, 100) }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val convos by remember { messages.conversations() }.collectAsStateWithLifecycle(initialValue = emptyList())
+        var showHistory by remember { mutableStateOf(false) }
+        var showA11yHelp by remember { mutableStateOf(false) }
+        if (showA11yHelp) {
+            com.x1npar1.yasar.ui.AccessibilityHelpDialog(
+                onAppInfo = {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                },
+                onA11ySettings = {
+                    showA11yHelp = false
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
+                onDismiss = { showA11yHelp = false },
+            )
+        }
+        val scope = rememberCoroutineScope()
+        if (showHistory) {
+            com.x1npar1.yasar.ui.HistoryDialog(
+                conversations = convos,
+                current = convo,
+                onOpen = { session.openConversation(it); showHistory = false },
+                onDelete = { id ->
+                    scope.launch {
+                        messages.deleteConversation(id)
+                        if (id == convo) session.newConversation()
+                    }
+                },
+                onNew = { session.newConversation(); showHistory = false },
+                onDismiss = { showHistory = false },
+            )
+        }
         var tick by remember { mutableIntStateOf(0) }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { tick++ } }
@@ -131,12 +165,14 @@ class MainActivity : ComponentActivity() {
             onSettings = onSettings,
             onFix = { what ->
                 when (what) {
-                    "a11y" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    "a11y" -> showA11yHelp = true
                     "key" -> onSettings()
                     else -> onPermissions()
                 }
             },
             banner = { com.x1npar1.yasar.update.UpdateBanner() },
+            onNewChat = { session.newConversation() },
+            onHistory = { showHistory = true },
         )
     }
 }

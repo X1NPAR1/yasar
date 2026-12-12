@@ -23,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -69,11 +71,15 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onFix: (String) -> Unit,
     banner: @Composable () -> Unit = {},
+    onNewChat: () -> Unit = {},
+    onHistory: () -> Unit = {},
 ) {
     var text by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("YAŞAR", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = onHistory) { Icon(Icons.Default.History, "Sohbet geçmişi") }
+            IconButton(onClick = onNewChat) { Icon(Icons.Default.Add, "Yeni sohbet") }
             Switch(checked = status.listening, onCheckedChange = onToggleListening)
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Ayarlar") }
         }

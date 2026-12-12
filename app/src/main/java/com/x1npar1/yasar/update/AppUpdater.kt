@@ -57,6 +57,7 @@ object AppUpdater {
     private const val LATEST_URL = "https://api.github.com/repos/X1NPAR1/yasar/releases/latest"
     const val CHECK_INTERVAL_MS = 6 * 3600_000L
     private const val PERMISSION_POLL_MS = 5_000L
+    private const val USER_AGENT = "YASAR-Android-Updater"
     private const val ACTION_STATUS = "com.x1npar1.yasar.update.STATUS"
 
     private val http =
@@ -80,9 +81,9 @@ object AppUpdater {
     ) = mutex.withLock {
         mutableState.value = State.Checking
         val release =
-            runCatching { fetchLatest() }.getOrElse {
+            runCatching { fetchLatest() }.recoverCatching { fetchLatestViaRedirect() }.getOrElse {
                 YasarLog.w("Update", "check failed: ${it.message}")
-                mutableState.value = State.Failed("Güncelleme kontrol edilemedi")
+                mutableState.value = State.Failed("Güncelleme kontrol edilemedi (${it.message ?: "bağlantı hatası"}). Daha sonra tekrar denenecek.")
                 return@withLock
             }
         if (release == null || compareVersions(release.version, BuildConfig.VERSION_NAME) <= 0) {
@@ -124,9 +125,25 @@ object AppUpdater {
         }
     }
 
+    /**
+     * Fallback that does not use the GitHub API (60 requests/hour per IP, often exhausted behind mobile carrier NAT):
+     * github.com/.../releases/latest redirects to .../tag/vX.Y.Z and the asset name follows our build naming.
+     */
+    private suspend fun fetchLatestViaRedirect(): Release? =
+        withContext(Dispatchers.IO) {
+            val client = http.newBuilder().followRedirects(false).build()
+            val req = Request.Builder().url("https://github.com/X1NPAR1/yasar/releases/latest").header("User-Agent", USER_AGENT).build()
+            client.newCall(req).execute().use { resp ->
+                val location = resp.header("Location") ?: error("HTTP ${resp.code}")
+                val tag = location.substringAfterLast("/tag/", "").ifEmpty { return@withContext null }
+                val version = tag.removePrefix("v")
+                Release(version, "", "https://github.com/X1NPAR1/yasar/releases/download/$tag/yasar-v$version-release.apk")
+            }
+        }
+
     private suspend fun fetchLatest(): Release? =
         withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(LATEST_URL).header("Accept", "application/vnd.github+json").build()
+            val req = Request.Builder().url(LATEST_URL).header("Accept", "application/vnd.github+json").header("User-Agent", USER_AGENT).build()
             http.newCall(req).execute().use { resp ->
                 if (resp.code == 404) return@withContext null
                 check(resp.isSuccessful) { "HTTP ${resp.code}" }
@@ -153,7 +170,7 @@ object AppUpdater {
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
             val out = File(dir, "yasar-${release.version}.apk")
-            http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { resp ->
+            http.newCall(Request.Builder().url(release.apkUrl).header("User-Agent", USER_AGENT).build()).execute().use { resp ->
                 check(resp.isSuccessful) { "İndirme hatası (HTTP ${resp.code})" }
                 val body = resp.body!!
                 val total = body.contentLength()

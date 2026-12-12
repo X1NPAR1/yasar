@@ -34,6 +34,7 @@ class YasarApp : Application() {
     override fun onCreate() {
         super.onCreate()
         YasarVoiceService.createChannel(this)
+        com.x1npar1.yasar.ui.Permissions.restoreAccessibility(this)
         // Register stored keys with the log masker before anything can log.
         ApiKeyType.entries.forEach { keys.get(it) }
 

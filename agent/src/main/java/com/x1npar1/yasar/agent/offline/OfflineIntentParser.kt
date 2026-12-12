@@ -36,9 +36,24 @@ object OfflineIntentParser {
     private fun stem(s: String): String =
         s.trim().replace(Regex("['’](y?[ıiuü]|[ae]|y[ae]|n[ıiuü]n|[dt][ae])$"), "").trim()
 
+    private val messageRegex =
+        Regex(
+            "^(.+?)['’]?y?[aeAE]\\s+(?:(whatsapp|wp|vatsap|sms)\\S*\\s+)?(?:şunu\\s+|sunu\\s+)?(?:yaz|gönder|gonder|mesaj at|de ki|söyle|soyle)\\s*:?\\s+(.+)$",
+            RegexOption.IGNORE_CASE,
+        )
+
     fun parse(raw: String): OfflineCommand? {
         val n = TurkishText.normalize(raw)
         val lower = raw.lowercase(java.util.Locale.forLanguageTag("tr")).trim().trimEnd('.', '!', '?')
+
+        // "Kocacım'a WhatsApp'tan şunu yaz: Mehmet bana on lira gönder": recipient = leading dative word(s), rest = text.
+        messageRegex.find(raw.trim())?.let { m ->
+            val who = m.groupValues[1].trim()
+            if (who.split(' ').size <= 3) {
+                val tool = if (m.groupValues[2].equals("sms", ignoreCase = true)) "send_sms" else "send_whatsapp"
+                return OfflineCommand(tool, obj("contact" to who, "text" to m.groupValues[3].trim()))
+            }
+        }
 
         if (Regex("\\bekran ?(goruntusu|resmi)\\b").containsMatchIn(n)) return OfflineCommand("save_screenshot", obj())
         if (Regex("\\bfener\\w*\\b.*\\b(kapat|sondur)").containsMatchIn(n)) return OfflineCommand("flashlight", obj("on" to false))

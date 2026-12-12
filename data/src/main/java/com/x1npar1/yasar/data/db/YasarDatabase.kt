@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -16,7 +18,7 @@ import javax.inject.Singleton
         MessageEntity::class, TaskLogEntity::class, MacroEntity::class,
         AliasEntity::class, MemoryEntity::class, UsageEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class YasarDatabase : RoomDatabase() {
@@ -33,6 +35,14 @@ abstract class YasarDatabase : RoomDatabase() {
     abstract fun usage(): UsageDao
 }
 
+/** v2: messages are grouped into conversations; old messages land in conversation 0. */
+val MIGRATION_1_2 =
+    object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN conversationId INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
@@ -40,7 +50,7 @@ object DatabaseModule {
     @Singleton
     fun db(
         @ApplicationContext ctx: Context,
-    ): YasarDatabase = Room.databaseBuilder(ctx, YasarDatabase::class.java, "yasar.db").build()
+    ): YasarDatabase = Room.databaseBuilder(ctx, YasarDatabase::class.java, "yasar.db").addMigrations(MIGRATION_1_2).build()
 
     @Provides fun messages(db: YasarDatabase) = db.messages()
 

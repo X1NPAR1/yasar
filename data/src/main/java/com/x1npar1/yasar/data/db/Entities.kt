@@ -1,5 +1,6 @@
 package com.x1npar1.yasar.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -15,6 +16,17 @@ data class MessageEntity(
     val role: String,
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
+    /** Conversation the message belongs to; the id is the start time of that conversation. */
+    @ColumnInfo(defaultValue = "0") val conversationId: Long = 0,
+)
+
+/** One row of the conversation list. */
+data class ConversationSummary(
+    val conversationId: Long,
+    val startedAt: Long,
+    val lastAt: Long,
+    val title: String,
+    val count: Int,
 )
 
 @Entity(tableName = "task_log")
@@ -68,6 +80,32 @@ data class UsageEventEntity(
 interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT :limit")
     fun recent(limit: Int = 200): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp DESC LIMIT :limit")
+    fun inConversation(
+        conversationId: Long,
+        limit: Int = 200,
+    ): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun lastOf(
+        conversationId: Long,
+        limit: Int,
+    ): List<MessageEntity>
+
+    @Query("SELECT MAX(conversationId) FROM messages")
+    suspend fun latestConversation(): Long?
+
+    @Query(
+        """SELECT conversationId, MIN(timestamp) AS startedAt, MAX(timestamp) AS lastAt, COUNT(*) AS count,
+           (SELECT m2.text FROM messages m2 WHERE m2.conversationId = messages.conversationId AND m2.role = 'user'
+            ORDER BY m2.timestamp LIMIT 1) AS title
+           FROM messages GROUP BY conversationId ORDER BY lastAt DESC LIMIT 100""",
+    )
+    fun conversations(): Flow<List<ConversationSummary>>
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteConversation(conversationId: Long)
 
     @Insert
     suspend fun insert(m: MessageEntity)
