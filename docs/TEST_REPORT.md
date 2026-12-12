@@ -19,6 +19,7 @@ Ayrıntı: `docs/EVAL_REPORT.md` (onaysız riskli işlem: 0, çevrimdışı ayr�
 | Yazılı komut "saat 7:30a alarm kur" (çevrimdışı) gerçek alarmı kurdu | ✅ |
 | Tüm ayar ekranları açılıyor | ✅ |
 | Release APK (R8 küçültülmüş) açılış ve servis başlatma | ✅ |
+| Otomatik güncelleme: 1.0.9 kuruldu → GitHub'daki v1.1.0 bulundu, indirildi, imza doğrulandı, kuruldu; ses ve erişilebilirlik servisleri kendiliğinden yeniden başladı | ✅ |
 
 Ekran görüntüleri: `docs/screenshots/`.
 
