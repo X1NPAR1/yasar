@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.TextView
 import com.x1npar1.yasar.automation.screen.Bounds
 import com.x1npar1.yasar.automation.screen.UiNode
@@ -44,6 +45,9 @@ class YasarAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         mutableInstance.value = this
         YasarLog.i("A11y", "service connected")
+        // The system re-binds accessibility services after boot, which makes this the reliable place to bring the
+        // microphone service back on Android 14+ (where BOOT_COMPLETED may not start a mic FGS).
+        onConnectedHook?.invoke(this)
         scope.launch { EmergencyStop.agentRunning.collect { showStopButton(it) } }
     }
 
@@ -64,8 +68,23 @@ class YasarAccessibilityService : AccessibilityService() {
 
     // region tree
 
+    private var lastRoot: AccessibilityNodeInfo? = null
+
+    /**
+     * Root of the top-most application window that is not Yaşar itself, so the assistant panel never hides the
+     * app being operated from the agent. Falls back to the active window (e.g. launcher, system dialogs).
+     */
+    private fun targetRoot(): AccessibilityNodeInfo? =
+        runCatching {
+            windows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+                .firstNotNullOfOrNull { w -> w.root?.takeIf { it.packageName?.toString() != packageName } }
+        }.getOrNull() ?: rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName }
+
     fun snapshotTree(): Pair<UiNode?, String?> {
-        val root = rootInActiveWindow ?: return null to foregroundPackage
+        val root = targetRoot() ?: return null to foregroundPackage
+        lastRoot = root
         return convert(root, emptyList(), 0) to (root.packageName?.toString() ?: foregroundPackage)
     }
 
@@ -105,12 +124,12 @@ class YasarAccessibilityService : AccessibilityService() {
     }
 
     fun nodeAt(path: List<Int>): AccessibilityNodeInfo? {
-        var node = rootInActiveWindow ?: return null
+        var node = lastRoot ?: targetRoot() ?: return null
         for (i in path) node = node.getChild(i) ?: return null
         return node
     }
 
-    fun focusedInput(): AccessibilityNodeInfo? = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    fun focusedInput(): AccessibilityNodeInfo? = (targetRoot() ?: rootInActiveWindow)?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
 
     // endregion
 
@@ -226,5 +245,9 @@ class YasarAccessibilityService : AccessibilityService() {
         private const val LONG_PRESS_MS = 700L
         private val mutableInstance = MutableStateFlow<YasarAccessibilityService?>(null)
         val instance: StateFlow<YasarAccessibilityService?> = mutableInstance.asStateFlow()
+
+        /** Installed by the app module (which knows the voice service); automation stays decoupled from voice. */
+        @Volatile
+        var onConnectedHook: ((android.content.Context) -> Unit)? = null
     }
 }

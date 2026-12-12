@@ -33,6 +33,8 @@ dependencies {
     api(project(":data"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    testImplementation(libs.snakeyaml)
+    testImplementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.truth)

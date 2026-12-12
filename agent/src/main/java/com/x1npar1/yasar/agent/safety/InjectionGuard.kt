@@ -42,6 +42,7 @@ object InjectionGuard {
     fun originatesFromUser(
         value: String?,
         utterances: List<String>,
+        minShare: Double = 0.75,
     ): Boolean {
         if (value.isNullOrBlank()) return true
         val said = TurkishText.normalize(utterances.joinToString(" "))
@@ -54,6 +55,6 @@ object InjectionGuard {
             words.count { w ->
                 saidWords.any { s -> s == w || (s.length >= 4 && (s.startsWith(w) || w.startsWith(s))) || TurkishText.levenshtein(s, w) <= 1 }
             }
-        return matched.toDouble() / words.size >= 0.75
+        return matched.toDouble() / words.size >= minShare
     }
 }

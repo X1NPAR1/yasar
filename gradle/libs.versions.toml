@@ -62,6 +62,7 @@ junit = { module = "junit:junit", version.ref = "junit" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 truth = { module = "com.google.truth:truth", version.ref = "truth" }
+snakeyaml = { module = "org.yaml:snakeyaml", version = "2.3" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

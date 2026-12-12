@@ -101,6 +101,9 @@ class AgentLoop(
             screen?.let { append("\n\n").append(observation(it)) }
         })
 
+        // Once instruction-like text has been seen in untrusted content, nothing risky runs unconfirmed for the
+        // rest of this task, even tools the user marked as trusted.
+        injectionSeen = screen?.let { InjectionGuard.flags(it.render()).isNotEmpty() } ?: false
         var lastSignature: String? = null
         var repeats = 0
 
@@ -160,10 +163,15 @@ class AgentLoop(
                     screen = runCatching { device.screen() }.getOrNull() ?: screen
                     if (image != null) text += "\n" + observation(screen!!)
                 } else if (exec.result.message.startsWith("__NOTIFICATIONS__")) {
-                    text = "OK:\n" + InjectionGuard.fence("notifications", exec.result.message.removePrefix("__NOTIFICATIONS__"))
+                    val raw = exec.result.message.removePrefix("__NOTIFICATIONS__")
+                    if (InjectionGuard.flags(raw).isNotEmpty()) injectionSeen = true
+                    text = "OK:\n" + InjectionGuard.fence("notifications", raw)
                 } else if (exec.result.observe && device.isReady) {
                     screen = runCatching { device.screen() }.getOrNull() ?: screen
-                    screen?.let { text += "\n" + observation(it) }
+                    screen?.let {
+                        if (InjectionGuard.flags(it.render()).isNotEmpty()) injectionSeen = true
+                        text += "\n" + observation(it)
+                    }
                 }
                 exec.userAnswer?.let { utterances += it }
                 if (repeats >= MAX_REPEATS) text += "\nUYARI: Aynı eylemi tekrarlıyorsun. Farklı bir yol dene veya finish ile açıkla."
@@ -175,6 +183,8 @@ class AgentLoop(
         user.say(msg)
         return AgentOutcome(false, msg, settings.maxAgentSteps, calls, risky, tokensIn, tokensOut, vision)
     }
+
+    private var injectionSeen = false
 
     private data class Exec(
         val result: ToolResult,
@@ -205,7 +215,7 @@ class AgentLoop(
                     args = applyClarification(call, args, a)
                 }
                 is Prepared.Ready -> {
-                    val fromUser = riskyArgsFromUser(args, utterances)
+                    val fromUser = !injectionSeen && riskyArgsFromUser(args, utterances)
                     return when (val d = SafetyPolicy.decide(call.name, p.risk, tool.touchesUi, settings, screen, ctx.deviceLocked, fromUser)) {
                         is SafetyPolicy.Decision.Deny -> Exec(ToolResult(false, d.reason), userAnswer = answer)
                         is SafetyPolicy.Decision.Confirm -> {

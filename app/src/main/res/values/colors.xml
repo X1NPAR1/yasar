@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="yasar_ink">#FF0B0B1A</color>
+    <color name="yasar_paper">#FFFAF8FF</color>
+    <color name="yasar_violet">#FF8B5CF6</color>
+    <color name="yasar_indigo">#FF4F46E5</color>
+    <color name="yasar_coral">#FFFF7A59</color>
+    <color name="ic_background">#FF5B3DF5</color>
+</resources>

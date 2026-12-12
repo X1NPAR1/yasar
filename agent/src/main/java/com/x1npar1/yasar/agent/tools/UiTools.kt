@@ -166,7 +166,8 @@ class OpenAppTool : AgentTool {
         args: JsonObject,
         ctx: ToolContext,
     ): Prepared {
-        val q = args.string("name") ?: return Prepared.Fail("name gerekli")
+        val spoken = args.string("name") ?: return Prepared.Fail("name gerekli")
+        val q = SPOKEN_NAMES[TurkishText.normalize(spoken)] ?: spoken
         val apps = ctx.device.installedApps()
         val ranked = TurkishText.rank(q, apps, 0.6) { it.label }
         val best = ranked.firstOrNull() ?: return Prepared.Fail("\"$q\" adlı uygulama bulunamadı")
@@ -185,6 +186,14 @@ class OpenAppTool : AgentTool {
         return ready { ctx.device.openApp(app.packageName).let { if (it is Outcome.Ok) Outcome.Ok("${app.label} açıldı") else it }.toResult() }
     }
 }
+
+/** How Turkish speakers often say/spell app names (STT output), mapped to the real label. */
+private val SPOKEN_NAMES =
+    mapOf(
+        "vatsap" to "WhatsApp", "vatsapp" to "WhatsApp", "wp" to "WhatsApp", "yutup" to "YouTube", "yutub" to "YouTube",
+        "spotifay" to "Spotify", "insta" to "Instagram", "krom" to "Chrome",
+        "telgram" to "Telegram", "tiktok" to "TikTok", "feysbuk" to "Facebook", "tivitir" to "X",
+    )
 
 class AskUserTool : AgentTool {
     override val name = "ask_user"
@@ -226,7 +235,7 @@ class RememberTool : AgentTool {
         ctx: ToolContext,
     ): Prepared {
         val fact = args.string("fact") ?: return Prepared.Fail("fact gerekli")
-        if (!InjectionGuard.originatesFromUser(fact, ctx.userUtterances)) return Prepared.Fail("Sadece senin söylediğin bilgileri hatırlarım.")
+        if (!InjectionGuard.originatesFromUser(fact, ctx.userUtterances, minShare = 0.5)) return Prepared.Fail("Sadece senin söylediğin bilgileri hatırlarım.")
         return ready {
             ctx.memory.remember(fact)
             ToolResult(true, "Hatırlayacağım: $fact")

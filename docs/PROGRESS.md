@@ -4,12 +4,12 @@ Kurallar: usage-guard skill (.claude/skills/usage-guard) her aşama başında ko
 Kullanıcı tüm onayları önceden verdi; aşamalar otomatik ilerler. Uygulama adı YAŞAR, wake word "Hey Yaşar", paket com.x1npar1.yasar.
 
 - [x] 0 Ortam: usage-guard kuruldu, git, private repo X1NPAR1/yasar
-- [ ] 1 Mimari dokümanlar
-- [ ] 2 Tasarım
-- [ ] 3 İskelet (core, data hazır)
-- [ ] 4 Ses
-- [ ] 5 LLM
-- [ ] 6 Ajan + otomasyon
-- [ ] 7 Eval
-- [ ] 8 Sağlamlaştırma
-- [ ] 9 Yayın
+- [x] 1 Mimari dokümanlar
+- [x] 2 Tasarım
+- [x] 3 İskelet (core, data hazır)
+- [x] 4 Ses
+- [x] 5 LLM
+- [x] 6 Ajan + otomasyon
+- [x] 7 Eval
+- [x] 8 Sağlamlaştırma
+- [x] 9 Yayın

@@ -27,7 +27,8 @@ internal suspend fun resolveContact(
         is ContactMatch.Ambiguous ->
             null to Prepared.Clarify("${m.options.size} tane \"$query\" var: ${m.options.take(4).joinToString(" mı, ") { it.name }} mı?")
         ContactMatch.NotFound ->
-            if (query.count { it.isDigit() } >= 7) {
+            // Raw numbers, including short emergency/service numbers such as 112 or 155.
+            if (query.filter { it.isDigit() }.length >= 3 && query.all { it.isDigit() || it in "+ ()-" }) {
                 Contact(query, query.filter { it.isDigit() || it == '+' }) to null
             } else {
                 null to Prepared.Fail("Rehberde \"$query\" bulunamadı.")

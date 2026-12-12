@@ -1,0 +1,361 @@
+package com.x1npar1.yasar.voice.session
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import com.x1npar1.yasar.agent.AgentEvent
+import com.x1npar1.yasar.agent.AgentFactory
+import com.x1npar1.yasar.agent.tools.UserChannel
+import com.x1npar1.yasar.core.EmergencyStop
+import com.x1npar1.yasar.core.log.YasarLog
+import com.x1npar1.yasar.core.model.AssistantState
+import com.x1npar1.yasar.data.db.MacroDao
+import com.x1npar1.yasar.data.db.MessageDao
+import com.x1npar1.yasar.data.db.MessageEntity
+import com.x1npar1.yasar.data.db.TaskLogDao
+import com.x1npar1.yasar.data.db.TaskLogEntity
+import com.x1npar1.yasar.data.settings.SettingsSource
+import com.x1npar1.yasar.data.settings.SttEngine
+import com.x1npar1.yasar.data.settings.YasarSettings
+import com.x1npar1.yasar.llm.ChatMessage
+import com.x1npar1.yasar.llm.Role
+import com.x1npar1.yasar.llm.RouterEvent
+import com.x1npar1.yasar.llm.LlmRouter
+import com.x1npar1.yasar.voice.stt.SpeechInput
+import com.x1npar1.yasar.voice.tts.SpeechOutput
+import com.x1npar1.yasar.voice.wake.WakeHit
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class SessionUi(
+    val active: Boolean = false,
+    val state: AssistantState = AssistantState.IDLE,
+    val partial: String = "",
+    val userText: String = "",
+    val reply: String = "",
+    val steps: List<String> = emptyList(),
+    val level: Float = 0f,
+    val confirmText: String? = null,
+    val notice: String? = null,
+)
+
+/** Hooks the voice service installs so the session can pause/resume the wake engine around mic use. */
+interface MicArbiter {
+    /** Release the mic for SpeechRecognizer. */
+    fun releaseForStt()
+
+    /** Listen for stop/wake phrases while TTS plays (barge-in). */
+    fun listenForBargeIn(onHit: (WakeHit) -> Unit)
+
+    /** Back to idle wake-word listening. */
+    fun resumeWake()
+}
+
+/**
+ * Orchestrates one conversation: wake → listen → agent → speak → follow-up (prompt §4).
+ * Owns the [UserChannel] the agent talks through, so confirmations can come from voice or the overlay buttons.
+ */
+@Singleton
+class VoiceSession
+    @Inject
+    constructor(
+        @ApplicationContext private val ctx: Context,
+        private val agents: AgentFactory,
+        private val settingsSource: SettingsSource,
+        private val messages: MessageDao,
+        private val tasks: TaskLogDao,
+        private val macros: MacroDao,
+        router: LlmRouter,
+    ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val stt = SpeechInput(ctx)
+        private val tts by lazy { SpeechOutput(ctx) }
+        private val mutableUi = MutableStateFlow(SessionUi())
+        val ui: StateFlow<SessionUi> = mutableUi.asStateFlow()
+
+        var mic: MicArbiter? = null
+
+        /** Set by the app to bring up the assistant panel (works from background thanks to the a11y exemption). */
+        var showUi: (() -> Unit)? = null
+
+        private var sessionJob: Job? = null
+        private var agentJob: Job? = null
+        private var uiConfirm: CompletableDeferred<Boolean>? = null
+        private var bargedIn = false
+        private val history = ArrayDeque<ChatMessage>()
+        private var lastInteraction = 0L
+        private var focus: AudioFocusRequest? = null
+
+        init {
+            scope.launch { EmergencyStop.requests.collect { stopAll("acil durdurma: $it") } }
+            scope.launch {
+                router.events.collect { e ->
+                    when (e) {
+                        is RouterEvent.Switched -> notice("Model değişti: ${e.to.substringAfterLast('/')} (${e.reason.name.lowercase()})")
+                        is RouterEvent.Exhausted -> notice("Tüm modeller meşgul; sınırlı moddayım")
+                    }
+                }
+            }
+        }
+
+        val isActive get() = sessionJob?.isActive == true
+
+        /** Called by the wake engine or the notification "Dinle" action. */
+        fun onWake() {
+            if (isActive) return
+            sessionJob =
+                scope.launch {
+                    val s = settingsSource.current()
+                    begin(s)
+                    try {
+                        var first = true
+                        while (true) {
+                            val heard = listen(s, if (first) null else s.followUpSeconds * 1000L) ?: break
+                            first = false
+                            if (isStopPhrase(heard, s)) break
+                            handle(heard, s)
+                            if (s.followUpSeconds <= 0) break
+                        }
+                    } finally {
+                        end()
+                    }
+                }
+        }
+
+        /** Typed command from the app's text box; skips STT but uses the same pipeline and spoken replies. */
+        fun submitText(text: String) {
+            if (text.isBlank()) return
+            sessionJob?.cancel()
+            sessionJob =
+                scope.launch {
+                    val s = settingsSource.current()
+                    begin(s, chime = false)
+                    try {
+                        handle(text.trim(), s)
+                    } finally {
+                        end()
+                    }
+                }
+        }
+
+        fun confirmFromUi(ok: Boolean) {
+            uiConfirm?.complete(ok)
+        }
+
+        fun stopAll(reason: String) {
+            YasarLog.i("Session", "stop: $reason")
+            uiConfirm?.complete(false)
+            agentJob?.cancel()
+            runCatching { tts.stop() }
+            stt.destroy()
+            sessionJob?.cancel()
+        }
+
+        private suspend fun handle(
+            command: String,
+            s: YasarSettings,
+        ) {
+            mutableUi.update { it.copy(userText = command, partial = "", reply = "", steps = emptyList(), state = AssistantState.THINKING) }
+            if (s.keepHistory) messages.insert(MessageEntity(role = "user", text = command))
+            if (System.currentTimeMillis() - lastInteraction > HISTORY_RESET_MS) history.clear()
+            lastInteraction = System.currentTimeMillis()
+
+            val expanded = expandMacro(command)
+            val started = System.currentTimeMillis()
+            EmergencyStop.setAgentRunning(true)
+            agentJob =
+                scope.launch {
+                    val outcome =
+                        agents.create().run(expanded, channel, s, history.toList()) { e -> onAgentEvent(e) }
+                    history += ChatMessage(Role.USER, command)
+                    history += ChatMessage(Role.ASSISTANT, outcome.summary)
+                    while (history.size > 12) history.removeFirst()
+                    if (s.keepHistory) messages.insert(MessageEntity(role = "assistant", text = outcome.summary))
+                    tasks.insert(TaskLogEntity(command = command, steps = outcome.steps, success = outcome.success, summary = outcome.summary, durationMs = System.currentTimeMillis() - started))
+                }
+            agentJob?.join()
+            EmergencyStop.setAgentRunning(false)
+            if (agentJob?.isCancelled == true) {
+                mutableUi.update { it.copy(reply = "Durdurdum.", state = AssistantState.IDLE) }
+                runCatching { tts.speak("Durdurdum.") }
+            }
+        }
+
+        private suspend fun expandMacro(command: String): String {
+            val n = command.lowercase().trim()
+            val m = macros.enabled().firstOrNull { n == it.trigger.lowercase().trim() || n.startsWith(it.trigger.lowercase().trim()) }
+            return m?.let { "Rutin \"${it.trigger}\": ${it.instructions}" } ?: command
+        }
+
+        private fun onAgentEvent(e: AgentEvent) {
+            when (e) {
+                is AgentEvent.Step -> mutableUi.update { it.copy(state = AssistantState.ACTING, steps = (it.steps + e.text).takeLast(8)) }
+                is AgentEvent.Confirming -> Unit
+                is AgentEvent.ToolRan -> if (!e.ok) YasarLog.d("Session", "tool ${e.tool} failed: ${e.message}")
+                is AgentEvent.Offline -> notice("Çevrimdışı/sınırlı mod")
+            }
+        }
+
+        private fun notice(text: String) = mutableUi.update { it.copy(notice = text) }
+
+        private val channel =
+            object : UserChannel {
+                override suspend fun say(text: String) {
+                    mutableUi.update { it.copy(reply = text, state = AssistantState.SPEAKING) }
+                    bargedIn = false
+                    mic?.listenForBargeIn { hit ->
+                        when (hit) {
+                            WakeHit.STOP -> EmergencyStop.stop("voice")
+                            WakeHit.WAKE -> {
+                                bargedIn = true
+                                tts.stop()
+                            }
+                            WakeHit.NONE -> Unit
+                        }
+                    }
+                    tts.speak(text)
+                    mutableUi.update { it.copy(state = AssistantState.THINKING) }
+                }
+
+                override suspend fun ask(question: String): String? {
+                    showUi?.invoke()
+                    try {
+                        say(question)
+                        val s = settingsSource.current()
+                        return listen(s, null)?.also { a -> mutableUi.update { it.copy(userText = a) } }
+                    } finally {
+                        yieldScreenToAgent()
+                    }
+                }
+
+                override suspend fun confirm(summary: String): Boolean {
+                    val deferred = CompletableDeferred<Boolean>()
+                    uiConfirm = deferred
+                    showUi?.invoke()
+                    mutableUi.update { it.copy(confirmText = summary, state = AssistantState.AWAITING_CONFIRMATION) }
+                    try {
+                        say(summary)
+                        val s = settingsSource.current()
+                        repeat(2) { attempt ->
+                            mutableUi.update { it.copy(state = AssistantState.AWAITING_CONFIRMATION) }
+                            val voice = scope.async { listen(s, CONFIRM_TIMEOUT_MS) }
+                            val answer: Boolean? =
+                                select {
+                                    deferred.onAwait { it }
+                                    voice.onAwait { YesNo.parse(it) }
+                                }
+                            voice.cancel()
+                            stt.destroy()
+                            if (answer != null) return answer
+                            if (deferred.isCompleted) return deferred.getCompleted()
+                            if (attempt == 0) say("Evet mi hayır mı?")
+                        }
+                        return false
+                    } finally {
+                        uiConfirm = null
+                        mutableUi.update { it.copy(confirmText = null) }
+                        yieldScreenToAgent()
+                    }
+                }
+            }
+
+        /** Lets the panel slide away (it reacts to ACTING) before the agent touches the app underneath. */
+        private suspend fun yieldScreenToAgent() {
+            mutableUi.update { it.copy(state = AssistantState.ACTING) }
+            kotlinx.coroutines.delay(PANEL_YIELD_MS)
+        }
+
+        private suspend fun listen(
+            s: YasarSettings,
+            timeoutMs: Long?,
+        ): String? {
+            mic?.releaseForStt()
+            mutableUi.update { it.copy(state = AssistantState.LISTENING, partial = "") }
+            val block: suspend () -> String? = {
+                stt.listen(
+                    preferOffline = s.sttEngine == SttEngine.ANDROID_OFFLINE,
+                    language = if (s.language == "tr") "tr-TR" else s.language,
+                    onPartial = { p -> mutableUi.update { it.copy(partial = p) } },
+                    onLevel = { l -> mutableUi.update { it.copy(level = l) } },
+                )
+            }
+            val text = if (timeoutMs != null) withTimeoutOrNull(timeoutMs + STT_GRACE_MS) { block() } else block()
+            if (text == null) stt.destroy()
+            mutableUi.update { it.copy(level = 0f, state = AssistantState.THINKING) }
+            return text
+        }
+
+        private fun isStopPhrase(
+            text: String,
+            s: YasarSettings,
+        ): Boolean {
+            val t = text.lowercase().trim()
+            return s.stopWords.any { t == it || t == "tamam $it" } || t in setOf("teşekkürler", "sağ ol", "sağol", "bu kadar")
+        }
+
+        private suspend fun begin(
+            s: YasarSettings,
+            chime: Boolean = true,
+        ) {
+            mutableUi.value = SessionUi(active = true, state = if (chime) AssistantState.LISTENING else AssistantState.THINKING)
+            showUi?.invoke()
+            tts.init(s.language, s.ttsRate, s.ttsPitch)
+            requestFocus()
+            if (chime && s.wakeSound) runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_ACK, 120) }
+            if (chime && s.wakeVibrate) vibrate()
+        }
+
+        private fun end() {
+            EmergencyStop.setAgentRunning(false)
+            stt.destroy()
+            abandonFocus()
+            mutableUi.update { it.copy(active = false, state = AssistantState.IDLE, level = 0f, confirmText = null) }
+            mic?.resumeWake()
+        }
+
+        private fun requestFocus() {
+            val am = ctx.getSystemService(AudioManager::class.java)
+            val req =
+                AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).build())
+                    .build()
+            am.requestAudioFocus(req)
+            focus = req
+        }
+
+        private fun abandonFocus() {
+            focus?.let { ctx.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+            focus = null
+        }
+
+        private fun vibrate() {
+            runCatching {
+                ctx.getSystemService(VibratorManager::class.java).defaultVibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+            }
+        }
+
+        private companion object {
+            const val HISTORY_RESET_MS = 10 * 60_000L
+            const val CONFIRM_TIMEOUT_MS = 7_000L
+            const val STT_GRACE_MS = 1_500L
+            const val PANEL_YIELD_MS = 450L
+        }
+    }
