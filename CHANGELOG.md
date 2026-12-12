@@ -1,5 +1,10 @@
 # Değişiklik Günlüğü
 
+## 1.1.0 — 2026-12-12
+- **Otomatik güncelleme:** YAŞAR GitHub Releases'ı 6 saatte bir kontrol eder, yeni sürümü indirir, imzasını doğrular ve kurar.
+  - İlk güncellemede Android bir kez "bu kaynaktan yüklemeye izin ver" izni ve kurulum onayı ister; sonraki güncellemeler (Android 12+) sorusuz kurulur.
+  - Telefonda bir görev sürerken güncelleme beklenir.
+
 ## 1.0.0 — 2026-12-12
 İlk sürüm.
 - "Hey Yaşar" cihaz üstü uyandırma (Vosk), "Yaşar dur" acil durdurma, ekranda DURDUR düğmesi

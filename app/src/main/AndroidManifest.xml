@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
@@ -65,5 +67,12 @@
             android:taskAffinity="com.x1npar1.yasar.assistant"
             android:theme="@style/Theme.Yasar.Assistant"
             android:turnScreenOn="true" />
+        <receiver
+            android:name=".update.UpdateStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.x1npar1.yasar.update.STATUS" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

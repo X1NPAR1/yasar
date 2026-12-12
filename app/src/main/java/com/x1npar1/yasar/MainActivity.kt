@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
                     else -> onPermissions()
                 }
             },
+            banner = { com.x1npar1.yasar.update.UpdateBanner() },
         )
     }
 }

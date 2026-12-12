@@ -35,6 +35,12 @@ Ayarlar > Hesaplar'a Gemini (aistudio.google.com) ve/veya NVIDIA (build.nvidia.c
 - **Kullanım:** sağlayıcı ve model bazında istek ve token sayıları
 - **Gizlilik:** tüm verileri sil
 
+## Otomatik güncelleme
+YAŞAR yeni sürümleri GitHub'dan kendisi kontrol eder (6 saatte bir) ve kurar. Ana ekranda bir güncelleme kartı görünür.
+- İlk seferde **İzin ver** düğmesine basın ve "Bu kaynaktan yüklemeye izin ver"i açın. Android bir kez kurulum onayı ister.
+- Sonraki güncellemeler Android 12 ve üstünde sorulmadan kurulur.
+- Yalnızca aynı anahtarla imzalanmış APK'lar kurulur; başka bir dosya reddedilir.
+
 ## Sorun giderme
 | Sorun | Çözüm |
 |---|---|

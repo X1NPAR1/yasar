@@ -8,6 +8,7 @@ import com.x1npar1.yasar.core.log.YasarLog
 import com.x1npar1.yasar.data.db.MessageDao
 import com.x1npar1.yasar.data.secure.ApiKeyType
 import com.x1npar1.yasar.data.secure.KeyStore
+import com.x1npar1.yasar.update.AppUpdater
 import com.x1npar1.yasar.data.settings.SettingsSource
 import com.x1npar1.yasar.voice.YasarVoiceService
 import com.x1npar1.yasar.voice.session.VoiceSession
@@ -52,6 +53,8 @@ class YasarApp : Application() {
             messages.deleteOlderThan(System.currentTimeMillis() - s.historyRetentionDays * DAY_MS)
             if (!s.keepHistory) messages.clear()
         }
+        // Follow GitHub Releases and self-update (checks every 6 hours while the process lives).
+        if (!BuildConfig.DEBUG) appScope.launch { AppUpdater.loop(this@YasarApp) }
     }
 
     private companion object {

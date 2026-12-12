@@ -68,6 +68,7 @@ fun HomeScreen(
     onSend: (String) -> Unit,
     onSettings: () -> Unit,
     onFix: (String) -> Unit,
+    banner: @Composable () -> Unit = {},
 ) {
     var text by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -81,6 +82,7 @@ fun HomeScreen(
             StatusChip(if (status.a11y) "Erişilebilirlik açık" else "Erişilebilirlik kapalı", status.a11y) { onFix("a11y") }
             StatusChip(if (status.hasKey) "API hazır" else "API anahtarı yok", status.hasKey) { onFix("key") }
         }
+        banner()
         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp).clickable(onClick = onTalk), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 VoiceOrb(state, level, size = 168.dp)
