@@ -32,12 +32,21 @@ internal suspend fun resolveContact(
 ): Pair<Contact?, Prepared?> =
     when (val m = ctx.contacts.resolve(query)) {
         is ContactMatch.Unique -> m.contact to null
-        is ContactMatch.Ambiguous ->
-            null to
-                Prepared.Clarify(
-                    "Rehberde birden fazla eşleşme var: " +
-                        m.options.take(4).mapIndexed { i, c -> "${i + 1}. ${c.spoken()}" }.joinToString(", ") + ". Hangisi?",
-                )
+        is ContactMatch.Ambiguous -> {
+            // Ask here and pick from *these* options only; the answer ("birinci", "Merviş") is never searched
+            // again as a new name, which is how a message once went to the wrong person.
+            val options = m.options.take(3)
+            val sameNames = options.map { TurkishText.normalize(it.name) }.distinct().size < options.size
+            val list = options.mapIndexed { i, c -> "${ORDINALS[i]} ${if (sameNames) c.spoken() else c.name}" }.joinToString(", ")
+            val answer = ctx.user.ask("Hangisi: $list?")
+            val chosen = answer?.let { pickOption(it, options) }
+            if (chosen == null) {
+                null to Prepared.Fail(if (answer == null) "Kişi seçilmedi; işlemi yapmadım." else "\"$answer\" seçeneklerden biri değil; işlemi yapmadım.")
+            } else {
+                runCatching { ctx.contacts.learn(query, chosen) }
+                chosen to null
+            }
+        }
         ContactMatch.NoPermission -> null to Prepared.Fail("Rehbere erişim iznim yok. YAŞAR'ı açıp İzinler'den Rehber iznini ver.")
         ContactMatch.NotFound ->
             // Raw numbers, including short emergency/service numbers such as 112 or 155.
@@ -47,6 +56,53 @@ internal suspend fun resolveContact(
                 null to Prepared.Fail("Rehberde \"$query\" bulunamadı.")
             }
     }
+
+/**
+ * Short messages are read back word for word; a long one (a recipe, a list) is described instead of being read
+ * aloud for a minute. The full text is still shown on screen in the confirmation card.
+ */
+internal fun quoteForConfirm(text: String): String {
+    val t = text.trim()
+    if (t.length <= 140 && t.lines().size <= 3) return "\"$t\""
+    val first = t.lines().first { it.isNotBlank() }.trim().take(60)
+    return "\"$first…\" ile başlayan ${t.lines().count { it.isNotBlank() }} satırlık uzun mesajı"
+}
+
+/** Separator between the spoken confirmation and the on-screen-only full message. */
+const val CONFIRM_DETAIL = "\n\nMesaj:\n"
+
+internal fun fullTextBlock(text: String): String = if (quoteForConfirm(text).startsWith("\"${text.trim()}\"")) "" else CONFIRM_DETAIL + text.trim()
+
+private val ORDINALS = listOf("birincisi", "ikincisi", "üçüncüsü")
+
+/** "birinci", "ilki", "2", "ikincisi", "sonuncu" or a name/part of a name from [options]; null when unclear. */
+internal fun pickOption(
+    answer: String,
+    options: List<Contact>,
+): Contact? {
+    val a = TurkishText.normalize(answer)
+    val ordinal =
+        listOf(
+            Regex("\\b(1|bir|birinci\\w*|ilk\\w*)\\b"),
+            Regex("\\b(2|iki|ikinci\\w*)\\b"),
+            Regex("\\b(3|uc|ucuncu\\w*)\\b"),
+        )
+    val byOrdinal = ordinal.indices.filter { i -> i < options.size && ordinal[i].containsMatchIn(a) }
+    if (byOrdinal.size == 1) return options[byOrdinal.first()]
+    if (Regex("\\bson\\w*\\b").containsMatchIn(a)) return options.last()
+    val words = a.split(' ').filter { it.length >= 3 }
+    val names = options.map { c -> TurkishText.normalize(c.name).replace(Regex("(.)\\1{2,}"), "$1").split(' ').filter { it.length >= 3 } }
+    // Words every option shares ("Ahmet" in Ahmet Yılmaz / Ahmet Kaya) cannot tell them apart.
+    val shared = names.reduceOrNull { acc, w -> acc.intersect(w.toSet()).toList() }.orEmpty().toSet()
+    fun same(
+        w: String,
+        n: String,
+    ) = n.startsWith(w.take(4)) || w.startsWith(n.take(4))
+    val scores = names.map { cw -> words.count { w -> cw.any { n -> n !in shared && same(w, n) } } }
+    val best = scores.maxOrNull() ?: 0
+    if (best == 0 || scores.count { it == best } > 1) return null
+    return options[scores.indexOf(best)]
+}
 
 class FindContactTool : AgentTool {
     override val name = "find_contact"
@@ -77,7 +133,7 @@ class SendWhatsAppTool : AgentTool {
         val (c, p) = resolveContact(q, ctx)
         if (p != null) return p
         val contact = c!!
-        return ready(RiskLevel.HIGH, "${contact.spoken()} kişisine WhatsApp'tan \"$text\" yazayım mı?") {
+        return ready(RiskLevel.HIGH, "${contact.spoken()} kişisine WhatsApp'tan ${quoteForConfirm(text)} yazayım mı?" + fullTextBlock(text)) {
             when (val open = ctx.system.openWhatsAppChat(contact.phone, text)) {
                 is Outcome.Err -> ToolResult(false, open.message)
                 is Outcome.Ok -> tapSendAndVerify(ctx, text, contact.name)
@@ -138,7 +194,7 @@ class SendSmsTool : AgentTool {
         val text = args.string("text") ?: return Prepared.Clarify("Ne yazayım?")
         val (c, p) = resolveContact(args.string("contact") ?: return Prepared.Fail("contact gerekli"), ctx)
         if (p != null) return p
-        return ready(RiskLevel.HIGH, "${c!!.spoken()} kişisine \"$text\" SMS'ini göndereyim mi?") {
+        return ready(RiskLevel.HIGH, "${c!!.spoken()} kişisine ${quoteForConfirm(text)} SMS olarak göndereyim mi?" + fullTextBlock(text)) {
             ctx.system.sendSms(c.phone, text).toResult(observe = false, sideEffect = RiskLevel.HIGH)
         }
     }
@@ -368,3 +424,57 @@ class TimeTool : AgentTool {
         ToolResult(true, LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy EEEE HH:mm", java.util.Locale.forLanguageTag("tr"))))
     }
 }
+
+/**
+ * Plays a video/song on YouTube in one step: finds the first matching video and opens it in the YouTube app,
+ * instead of leaving the user on a search page (or in a browser).
+ */
+class PlayYouTubeTool(
+    private val lookup: suspend (String) -> String? = ::firstYouTubeVideoId,
+) : AgentTool {
+    override val name = "play_youtube"
+    override val description =
+        "YouTube'da video, film fragmanı, şarkı veya klip AÇAR VE OYNATIR (YouTube uygulamasında). \"YouTube'dan X aç/izle/dinle\" için HER ZAMAN bunu kullan; tarayıcı veya open_app kullanma."
+    override val parameters = schema(listOf("query"), "query" to str("ne aranacak, ör. \"Kurtlar Vadisi Pusu 1. bölüm\""))
+
+    override suspend fun prepare(
+        args: JsonObject,
+        ctx: ToolContext,
+    ): Prepared {
+        val q = args.string("query")?.trim()?.takeIf { it.isNotEmpty() } ?: return Prepared.Clarify("YouTube'da ne açayım?")
+        return ready {
+            val id = runCatching { lookup(q) }.getOrNull()
+            if (id != null) {
+                ctx.system.openUrl("https://www.youtube.com/watch?v=$id").toResult().let {
+                    if (it.ok) ToolResult(true, "YouTube'da \"$q\" açıldı ve oynatılıyor.", observe = false) else it
+                }
+            } else {
+                ctx.system.openUrl("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")).toResult().let {
+                    ToolResult(it.ok, if (it.ok) "YouTube'da \"$q\" arandı; ilk sonuca dokunarak oynat." else it.message, observe = it.ok)
+                }
+            }
+        }
+    }
+}
+
+/** First video id of a YouTube search, read from the public results page (no API key needed). */
+suspend fun firstYouTubeVideoId(query: String): String? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val url = java.net.URL("https://www.youtube.com/results?hl=tr&gl=TR&search_query=" + URLEncoder.encode(query, "UTF-8"))
+        val c = url.openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 4000
+        c.readTimeout = 5000
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
+        c.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9")
+        try {
+            val html = c.inputStream.bufferedReader().use { it.readText() }
+            youTubeIdFromHtml(html)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+/** Visible for tests: the first `"videoId":"…"` that belongs to a normal video result. */
+fun youTubeIdFromHtml(html: String): String? =
+    Regex("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)?.groupValues?.get(1)
+        ?: Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)?.groupValues?.get(1)

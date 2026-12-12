@@ -122,6 +122,11 @@ class AndroidSystemActions
 
         override fun openUrl(url: String): Outcome<String> {
             val u = if (Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE).containsMatchIn(url)) url else "https://$url"
+            // YouTube links go straight to the YouTube app (plays there), never to a browser or a chooser.
+            if (Regex("^https?://(www\\.|m\\.)?(youtube\\.com|youtu\\.be)/", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
+                val yt = start(Intent(Intent.ACTION_VIEW, Uri.parse(u)).setPackage("com.google.android.youtube"), "YouTube'da açıldı")
+                if (yt is Outcome.Ok) return yt
+            }
             return start(Intent(Intent.ACTION_VIEW, Uri.parse(u)), "Açıldı")
         }
 

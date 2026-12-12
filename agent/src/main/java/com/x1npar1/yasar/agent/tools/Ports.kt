@@ -6,7 +6,8 @@ import com.x1npar1.yasar.core.model.Outcome
 data class Contact(val name: String, val phone: String)
 
 sealed interface ContactMatch {
-    data class Unique(val contact: Contact) : ContactMatch
+    /** [sure] is false for loose (prefix/typo) matches; those are confirmed with the number read out. */
+    data class Unique(val contact: Contact, val sure: Boolean = true) : ContactMatch
 
     data class Ambiguous(val options: List<Contact>) : ContactMatch
 
@@ -18,6 +19,12 @@ sealed interface ContactMatch {
 
 interface ContactResolver {
     suspend fun resolve(query: String): ContactMatch
+
+    /** Remembers that the user's word [query] meant [contact]. */
+    suspend fun learn(
+        query: String,
+        contact: Contact,
+    ) {}
 }
 
 interface MemoryStore {

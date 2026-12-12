@@ -1,5 +1,24 @@
 # Değişiklik Günlüğü
 
+## 2.1.0 — 2026-12-13
+**Arka planda gerçekten duyan, ChatGPT sesli modu gibi konuşan YAŞAR.**
+- **"Hey Yaşar" artık ıskalamıyor:** kısa "hey/ey" kelimesi tanıyıcıda düşük puan alıyordu (ölçüldü: 0,37) ve gerçek seslenmeler reddediliyordu. Artık yalnızca "Yaşar/Yaşo" kısmının net olması yetiyor.
+- **Arka planda ve ekran kapalıyken çalışır:** komut, uyandırma kelimesini duyan aynı mikrofondan dinleniyor, böylece Android'in arka plan mikrofon engeline takılmıyor. "Hey Yaşar"dan hemen sonra söylenenler de kaybolmuyor.
+  - Emülatörde test edildi: uygulama arka plandayken "Hey Yaşar … yarın sabah yedide alarm kur" dendi, alarm kuruldu.
+- **Uygulamayı kapatınca dinleme durur, pil yemez:** son uygulamalardan kaydırıp kapatınca dinleme biter (ayarlardan değiştirilebilir). Bildirime "Kapat" düğmesi eklendi.
+- **"Dinle"ye basmak gerekmiyor:** uygulama açılınca kendiliğinden dinlemeye başlıyor.
+- **Sustuktan sonra bekleme:** varsayılan 3 saniye, Ayarlar > Konuşma'dan 1-10 saniye arası seçilebilir. Düşünmek için duraklayıp devam edebilirsin, cümle birleştirilir.
+- **Araya girme:** Yaşar konuşurken sen konuşmaya başlarsan susar ve seni dinler. "Yaşar dur" her şeyi durdurur.
+- **Kişi eşleştirme düzeltildi:**
+  - "Mervişime" diyince "Mervişimmm" kaydını buluyor. "Servis", "Derviş" ya da "Erdal" gibi alakasız kişileri önermiyor.
+  - "Merve" yalnızca Merve'yi buluyor.
+  - "Hangisi?" sorusuna verilen "birinci" cevabı artık yalnızca sayılan seçeneklerden seçiyor. Önceden başka birine mesaj gidebiliyordu.
+  - Seçilen kişi hatırlanıyor, bir dahakine sorulmuyor.
+- **Uzun mesajlar:** tarif gibi uzun bir mesaj onaylanırken baştan sona okunmuyor, kısaca söyleniyor. Mesajın tamamı ekranda kaydırılabilir şekilde görünüyor.
+- **YouTube:** "YouTube'dan X aç" videoyu YouTube uygulamasında doğrudan açıp oynatıyor.
+- **Hafıza:** "unutma" dediğin bilgiler her sohbette hatırlanıyor.
+- **Daha az soru:** gereksiz "bu kişi mi?" soruları kaldırıldı. Uygulama içindeki işler, istenen şey açılana kadar sürdürülüyor.
+
 ## 2.0.0 — 2026-12-13
 **Baştan tasarlanan, Gemini/ChatGPT tarzı YAŞAR.**
 - **Yeni arayüz:** sohbet ekranı (mesaj balonları, biçimli yanıtlar, akan cevap, işlem kartları, satır içi onay kartı), yandan açılan sohbet listesi (arama, Bugün/Dün/Son 7 gün grupları, uzun basınca silme), selamlama ve öneri kartlı boş ekran, tek satırlık sorun uyarısı.

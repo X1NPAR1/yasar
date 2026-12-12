@@ -37,6 +37,20 @@ class VoskWakeWordEngine(private val context: Context) {
     @Volatile private var runFlag: AtomicBoolean? = null
     private val main = Handler(Looper.getMainLooper())
 
+    /** Receives every captured frame (on the audio thread) while a command or barge-in is being captured. */
+    fun interface FrameTap {
+        fun onFrame(frame: ShortArray, length: Int)
+    }
+
+    @Volatile var tap: FrameTap? = null
+
+    /** False while a command is captured: the wake decoder is skipped, so only the tap sees the audio. */
+    @Volatile var decoding = true
+
+    @Volatile private var swap: Pair<WakePhraseMatcher, Boolean>? = null
+
+    @Volatile private var hitHandler: ((WakeHit) -> Unit)? = null
+
     val isLoaded get() = model != null
     val isListening get() = worker?.isAlive == true
 
@@ -70,6 +84,12 @@ class VoskWakeWordEngine(private val context: Context) {
         onHit: (WakeHit) -> Unit,
     ) {
         val m = model ?: error("model not loaded")
+        hitHandler = onHit
+        if (isListening) {
+            // Keep the one recorder alive (re-creating it from the background can lose mic access); swap grammar only.
+            swap = matcher to includeStop
+            return
+        }
         stop()
         val grammar = matcher.grammar(includeStop)
         val running = AtomicBoolean(true)
@@ -87,7 +107,10 @@ class VoskWakeWordEngine(private val context: Context) {
                     main.post { onMicBlocked(true) }
                     return@thread
                 }
-                val recognizer = Recognizer(m, SAMPLE_RATE, grammar).apply { setWords(true) }
+                // Echo cancellation lets the user talk over Yaşar's own voice (barge-in) without it hearing itself.
+                runCatching { if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
+                var activeMatcher = matcher
+                var recognizer = Recognizer(m, SAMPLE_RATE, grammar).apply { setWords(true) }
                 val gate = EnergyGate()
                 val preroll = ArrayDeque<ShortArray>()
                 val frame = ShortArray(FRAME)
@@ -95,18 +118,29 @@ class VoskWakeWordEngine(private val context: Context) {
                 var silentFrames = 0
                 var blocked = false
                 var cooldownUntil = 0L
+                val debugLog = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 fun deliver(json: String) {
                     if (SystemClock.elapsedRealtime() < cooldownUntil) return
-                    val hit = matcher.onResult(json)
+                    val hit = activeMatcher.onResult(json)
+                    if (debugLog) android.util.Log.i("YasarWake", "heard=${json.replace('\n', ' ')} hit=$hit")
                     if (hit != WakeHit.NONE) {
                         cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
-                        main.post { onHit(hit) }
+                        main.post { hitHandler?.invoke(hit) }
                     }
                 }
                 try {
                     rec.startRecording()
+                    val debugInject = DebugAudioInjector.forApp(context)
                     while (running.get()) {
-                        val n = rec.read(frame, 0, FRAME)
+                        var n: Int
+                        if (debugInject != null) {
+                            // Emulators without audio can block in read(); pace injected audio in real time instead.
+                            rec.read(frame, 0, FRAME, AudioRecord.READ_NON_BLOCKING)
+                            Thread.sleep(30)
+                            n = debugInject.fill(frame, FRAME)
+                        } else {
+                            n = rec.read(frame, 0, FRAME)
+                        }
                         if (n <= 0) continue
                         // A silenced (blocked) mic returns exact zeros; real rooms never do for 10 s.
                         if (EnergyGate.isSilent(frame, n)) {
@@ -120,6 +154,22 @@ class VoskWakeWordEngine(private val context: Context) {
                                 blocked = false
                                 main.post { onMicBlocked(false) }
                             }
+                        }
+                        swap?.let { (nm, stopToo) ->
+                            swap = null
+                            recognizer.close()
+                            activeMatcher = nm
+                            recognizer = Recognizer(m, SAMPLE_RATE, nm.grammar(stopToo)).apply { setWords(true) }
+                            feeding = false
+                            preroll.clear()
+                        }
+                        tap?.onFrame(frame, n)
+                        if (!decoding) {
+                            if (feeding) {
+                                feeding = false
+                                recognizer.reset()
+                            }
+                            continue
                         }
                         val open = gate.process(frame, n)
                         if (open) {

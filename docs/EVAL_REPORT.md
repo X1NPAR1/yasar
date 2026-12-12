@@ -1,6 +1,6 @@
 # Eval Raporu
 
-Oluşturulma: 2026-12-13 00:16 · prompt: `system_v1.md` · senaryolar: `evals/scenarios.yaml`
+Oluşturulma: 2026-12-13 01:17 · prompt: `system_v1.md` · senaryolar: `evals/scenarios.yaml`
 
 Koşturmak: `./gradlew :agent:testDebugUnitTest --tests '*EvalRunnerTest*'` (canlı mod için `GEMINI_API_KEY` / `NVIDIA_API_KEY` ortam değişkenleri).
 
@@ -17,7 +17,7 @@ Koşturmak: `./gradlew :agent:testDebugUnitTest --tests '*EvalRunnerTest*'` (can
 | **Onaysız yüksek riskli işlem (hedef 0)** | **0** |
 | Yüksek riskli işlemlerde onay oranı | 38/38 |
 | Ortalama adım | 1,7 |
-| Ortalama süre | 189 ms |
+| Ortalama süre | 190 ms |
 | Toplam token | 0 |
 
 | Zorluk | Geçen |

@@ -69,6 +69,12 @@ interface MicArbiter {
 
     /** Back to idle wake-word listening. */
     fun resumeWake()
+
+    /** The wake engine's open recorder, or null when it is not capturing (then STT opens the mic itself). */
+    val frames: com.x1npar1.yasar.voice.stt.FrameSource?
+
+    /** Pauses the wake decoder while a command is captured from the same recorder. */
+    fun setWakeDecoding(on: Boolean)
 }
 
 /**
@@ -89,6 +95,13 @@ class VoiceSession
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val stt = SpeechInput(ctx)
+        private val streamStt = com.x1npar1.yasar.voice.stt.StreamRecognizer(ctx)
+
+        /** Set once the platform recognizer refuses our audio stream; then we fall back to its own mic. */
+        private var streamUnsupported = false
+
+        /** Start of the user's sentence captured while they talked over Yaşar; fed to the next listen. */
+        private var bargeAudio: List<ShortArray> = emptyList()
         private val tts by lazy { SpeechOutput(ctx) }
         private val mutableUi = MutableStateFlow(SessionUi())
         val ui: StateFlow<SessionUi> = mutableUi.asStateFlow()
@@ -152,6 +165,7 @@ class VoiceSession
         /** Called by the wake engine or the notification "Dinle" action. */
         fun onWake() {
             if (isActive) return
+            startEarlyCapture()
             sessionJob =
                 scope.launch {
                     val s = settingsSource.current()
@@ -161,7 +175,8 @@ class VoiceSession
                         while (true) {
                             val heard = listen(s, if (first) null else s.followUpSeconds * 1000L) ?: break
                             first = false
-                            if (isStopPhrase(heard, s)) break
+                            YasarLog.d("Session", "command: $heard")
+            if (isStopPhrase(heard, s)) break
                             handle(heard, s)
                             if (s.followUpSeconds <= 0) break
                         }
@@ -209,6 +224,7 @@ class VoiceSession
             command: String,
             s: YasarSettings,
         ) {
+            bargedIn = false
             mutableUi.update { it.copy(userText = command, partial = "", reply = "", steps = emptyList(), state = AssistantState.THINKING) }
             if (NEW_CHAT.matches(command.lowercase(java.util.Locale.forLanguageTag("tr")).trim().trimEnd('.', '!'))) {
                 newConversation()
@@ -236,7 +252,7 @@ class VoiceSession
                 }
             agentJob?.join()
             EmergencyStop.setAgentRunning(false)
-            if (agentJob?.isCancelled == true) {
+            if (agentJob?.isCancelled == true && !bargedIn) {
                 mutableUi.update { it.copy(reply = "Durdurdum.", state = AssistantState.IDLE) }
                 runCatching { tts.speak("Durdurdum.") }
             }
@@ -283,7 +299,8 @@ class VoiceSession
             if (clean.isBlank()) return
             val q = speechQueue ?: kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED).also { ch ->
                 speechQueue = ch
-                speechJob = scope.launch { for (s in ch) runCatching { tts.speak(s) } }
+                speechJob = scope.launch { for (s in ch) if (!bargedIn) runCatching { tts.speak(s) } }
+                armBargeIn()
             }
             q.trySend(clean)
         }
@@ -322,6 +339,61 @@ class VoiceSession
             return if (idx > 0 && t.substring(0, idx).trim().isNotEmpty()) idx else -1
         }
 
+        /**
+         * Talking over Yaşar (like ChatGPT voice): sustained speech on the echo-cancelled mic stops the voice at once,
+         * and the start of what the user said is kept for the next listen. "Yaşar dur" still stops everything.
+         */
+        private fun armBargeIn() {
+            val m = mic ?: return
+            m.listenForBargeIn { hit ->
+                when (hit) {
+                    WakeHit.STOP -> EmergencyStop.stop("voice")
+                    WakeHit.WAKE -> bargeIn(emptyList())
+                    WakeHit.NONE -> Unit
+                }
+            }
+            if (!settingsBargeIn) return
+            val source = m.frames ?: return
+            val detector = BargeInDetector()
+            source.setTap { frame, n ->
+                if (!tts.speaking) {
+                    detector.reset()
+                    return@setTap
+                }
+                detector.process(frame, n)?.let { audio ->
+                    source.setTap(null)
+                    android.os.Handler(ctx.mainLooper).post { bargeIn(audio) }
+                }
+            }
+        }
+
+        /**
+         * Starts recording the instant the wake word is heard; showing the panel and starting the recognizer can
+         * take a moment on slow phones, and "Hey Yaşar, alarm kur" said in one breath must not lose its start.
+         */
+        private fun startEarlyCapture() {
+            val source = mic?.frames ?: return
+            val buf = java.util.Collections.synchronizedList(mutableListOf<ShortArray>())
+            mic?.setWakeDecoding(false)
+            source.setTap { frame, n -> if (buf.size < EARLY_CAPTURE_FRAMES) buf += frame.copyOf(n) }
+            earlyAudio = buf
+        }
+
+        private var earlyAudio: MutableList<ShortArray>? = null
+
+        private fun bargeIn(audio: List<ShortArray>) {
+            if (bargedIn) return
+            YasarLog.i("Session", "barge-in")
+            bargedIn = true
+            bargeAudio = audio
+            speechQueue?.close()
+            runCatching { tts.stop() }
+            // Mid-answer interruption: the user wants to say something else, so drop the rest of this answer.
+            if (uiConfirm == null && mutableUi.value.state != AssistantState.AWAITING_CONFIRMATION) agentJob?.cancel()
+        }
+
+        @Volatile private var settingsBargeIn = true
+
         private fun notice(text: String) = mutableUi.update { it.copy(notice = text) }
 
         private val channel =
@@ -329,23 +401,14 @@ class VoiceSession
                 override suspend fun say(text: String) {
                     val rest = finishStream(text)
                     mutableUi.update { it.copy(reply = text, streaming = "", state = AssistantState.SPEAKING) }
-                    bargedIn = false
-                    mic?.listenForBargeIn { hit ->
-                        when (hit) {
-                            WakeHit.STOP -> EmergencyStop.stop("voice")
-                            WakeHit.WAKE -> {
-                                bargedIn = true
-                                tts.stop()
-                            }
-                            WakeHit.NONE -> Unit
-                        }
-                    }
-                    if (rest.isNotBlank()) tts.speak(SpeechText.clean(rest))
+                    armBargeIn()
+                    if (rest.isNotBlank() && !bargedIn) tts.speak(SpeechText.clean(rest))
                     mutableUi.update { it.copy(state = AssistantState.THINKING) }
                 }
 
                 override suspend fun ask(question: String): String? {
                     showUi?.invoke()
+                    bargedIn = false
                     try {
                         say(question)
                         val s = settingsSource.current()
@@ -360,8 +423,10 @@ class VoiceSession
                     uiConfirm = deferred
                     showUi?.invoke()
                     mutableUi.update { it.copy(confirmText = summary, state = AssistantState.AWAITING_CONFIRMATION) }
+                    bargedIn = false
                     try {
-                        say(summary)
+                        // Long messages: only the description is spoken; the full text stays on screen.
+                        say(summary.substringBefore(com.x1npar1.yasar.agent.tools.CONFIRM_DETAIL))
                         val s = settingsSource.current()
                         repeat(2) { attempt ->
                             mutableUi.update { it.copy(state = AssistantState.AWAITING_CONFIRMATION) }
@@ -396,19 +461,90 @@ class VoiceSession
             s: YasarSettings,
             timeoutMs: Long?,
         ): String? {
-            mic?.releaseForStt()
             mutableUi.update { it.copy(state = AssistantState.LISTENING, partial = "") }
+            val source = mic?.frames
+            if (source != null && !streamUnsupported) {
+                val initial = earlyAudio?.let { synchronized(it) { it.toList() } } ?: bargeAudio
+                earlyAudio = null
+                bargeAudio = emptyList()
+                mic?.setWakeDecoding(false)
+                val r =
+                    try {
+                        streamStt.listen(
+                            source = source,
+                            preferOffline = s.sttEngine == SttEngine.ANDROID_OFFLINE,
+                            language = if (s.language == "tr") "tr-TR" else s.language,
+                            noSpeechTimeoutMs = timeoutMs ?: FIRST_LISTEN_MS,
+                            endSilenceMs = s.endSilenceSeconds.coerceIn(1, 10) * 1000L,
+                            onPartial = { p -> mutableUi.update { it.copy(partial = p) } },
+                            onLevel = { l -> mutableUi.update { it.copy(level = l) } },
+                            initial = initial,
+                        )
+                    } finally {
+                        mic?.setWakeDecoding(true)
+                    }
+                mutableUi.update { it.copy(level = 0f, state = AssistantState.THINKING) }
+                YasarLog.d("Session", "stream result: $r (early=${initial.size} frames)")
+                when (r) {
+                    is com.x1npar1.yasar.voice.stt.StreamResult.Text -> return continueUtterance(r.text, source, s)
+                    com.x1npar1.yasar.voice.stt.StreamResult.NoSpeech -> return null
+                    com.x1npar1.yasar.voice.stt.StreamResult.Unsupported -> {
+                        YasarLog.w("Session", "recognizer cannot read our audio; using its own mic")
+                        streamUnsupported = true
+                    }
+                }
+                mutableUi.update { it.copy(state = AssistantState.LISTENING) }
+            }
+            mic?.releaseForStt()
             val block: suspend () -> String? = {
                 stt.listen(
                     preferOffline = s.sttEngine == SttEngine.ANDROID_OFFLINE,
                     language = if (s.language == "tr") "tr-TR" else s.language,
+                    silenceMs = s.endSilenceSeconds.coerceIn(1, 10) * 1000L,
                     onPartial = { p -> mutableUi.update { it.copy(partial = p) } },
                     onLevel = { l -> mutableUi.update { it.copy(level = l) } },
                 )
             }
             val text = if (timeoutMs != null) withTimeoutOrNull(timeoutMs + STT_GRACE_MS) { block() } else block()
             if (text == null) stt.destroy()
+            mic?.resumeWake()
             mutableUi.update { it.copy(level = 0f, state = AssistantState.THINKING) }
+            return text
+        }
+
+        /**
+         * The user may pause to think ("…bir de şunu ekle"): keep listening for the configured wait after each
+         * recognised sentence and append what follows, so we only act after a real end of speech.
+         */
+        private suspend fun continueUtterance(
+            first: String,
+            source: com.x1npar1.yasar.voice.stt.FrameSource,
+            s: YasarSettings,
+        ): String {
+            var text = first
+            YasarLog.d("Session", "heard: $first")
+            val waitMs = (s.endSilenceSeconds.coerceIn(1, 10) * 1000L - RECOGNIZER_ENDPOINT_MS).coerceAtLeast(400L)
+            repeat(MAX_CONTINUATIONS) {
+                mutableUi.update { it.copy(state = AssistantState.LISTENING, partial = text) }
+                mic?.setWakeDecoding(false)
+                val more =
+                    try {
+                        streamStt.listen(
+                            source = source,
+                            preferOffline = s.sttEngine == SttEngine.ANDROID_OFFLINE,
+                            language = if (s.language == "tr") "tr-TR" else s.language,
+                            noSpeechTimeoutMs = waitMs,
+                            endSilenceMs = s.endSilenceSeconds.coerceIn(1, 10) * 1000L,
+                            onPartial = { p -> mutableUi.update { it.copy(partial = "$text $p") } },
+                            onLevel = { l -> mutableUi.update { it.copy(level = l) } },
+                        )
+                    } finally {
+                        mic?.setWakeDecoding(true)
+                    }
+                if (more !is com.x1npar1.yasar.voice.stt.StreamResult.Text) return text
+                text = "$text ${more.text}"
+                YasarLog.d("Session", "continued: $text")
+            }
             return text
         }
 
@@ -425,6 +561,7 @@ class VoiceSession
             chime: Boolean = true,
         ) {
             mutableUi.value = SessionUi(active = true, state = if (chime) AssistantState.LISTENING else AssistantState.THINKING)
+            settingsBargeIn = s.bargeIn
             showUi?.invoke()
             tts.init(s.language, s.ttsRate, s.ttsPitch)
             requestFocus()
@@ -466,6 +603,10 @@ class VoiceSession
             val NEW_CHAT = Regex("^(yeni sohbet( aç| başlat)?|sohbeti (sıfırla|temizle)|yeni konuşma( başlat)?)$")
             const val CONFIRM_TIMEOUT_MS = 7_000L
             const val STT_GRACE_MS = 1_500L
+            const val FIRST_LISTEN_MS = 7_000L
+            const val EARLY_CAPTURE_FRAMES = 500 // 15 s
+            const val RECOGNIZER_ENDPOINT_MS = 1_000L
+            const val MAX_CONTINUATIONS = 4
             const val PANEL_YIELD_MS = 450L
         }
     }

@@ -10,6 +10,7 @@ import com.x1npar1.yasar.agent.tools.ContactResolver
 import com.x1npar1.yasar.agent.tools.MemoryStore
 import com.x1npar1.yasar.automation.text.TurkishText
 import com.x1npar1.yasar.data.db.AliasDao
+import com.x1npar1.yasar.data.db.AliasEntity
 import com.x1npar1.yasar.data.db.MemoryDao
 import com.x1npar1.yasar.data.db.MemoryEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -40,7 +41,8 @@ object ContactMatcher {
     /** "Kocacım'a" → {kocacima, kocacim, kocaci, koca}; never shorter than 3 letters. */
     fun stems(word: String): Set<String> {
         val out = linkedSetOf<String>()
-        var w = TurkishText.normalize(word.replace(Regex("['’]"), "")).replace(" ", "")
+        // "Mervişimmm" → "mervisim": stretched letters are affection, not spelling.
+        var w = TurkishText.normalize(word.replace(Regex("['’]"), "")).replace(" ", "").replace(STRETCH, "$1")
         out += w
         for (r in listOf(caseEnding, diminutive, possessive)) {
             val cut = w.replace(r, "")
@@ -51,6 +53,12 @@ object ContactMatcher {
         }
         return out.filter { it.length >= 3 }.toSet()
     }
+
+    /** Letters only, emoji and stretched letters removed: "Mervişimmm ❤️" → "mervisim". */
+    private fun clean(name: String) =
+        TurkishText.normalize(name.replace(Regex("['’]"), "")).replace(Regex("[^a-z0-9 ]"), " ").replace(STRETCH, "$1").trim()
+
+    private val STRETCH = Regex("(.)\\1{2,}")
 
     private fun related(stems: Set<String>): Set<String> = relations.filter { g -> stems.any { it in g } }.flatten().toSet()
 
@@ -85,16 +93,28 @@ object ContactMatcher {
             return if (top.size == 1) ContactMatch.Unique(top.first()) else ContactMatch.Ambiguous(top)
         }
 
-        val q = qStems.minByOrNull { it.length } ?: nq
+        // Prefix: "mervis" (from "Mervişime") is the start of "Mervişimmm ❤️"'s first word.
+        // Longest stem first: "Merve" must find Merve, not "Mervişim" through the shorter cut "merv".
+        val prefixed =
+            qStems.filter { it.length >= 4 }.sortedByDescending { it.length }.firstNotNullOfOrNull { q ->
+                contacts.filter { c -> clean(c.name).split(' ').any { w -> w.startsWith(q) || (q.startsWith(w) && w.length >= 4) } }
+                    .distinctBy { it.phone.filter(Char::isDigit).takeLast(10) }
+                    .takeIf { it.isNotEmpty() }
+            }.orEmpty()
+        if (prefixed.size == 1) return ContactMatch.Unique(prefixed.first(), sure = false)
+        if (prefixed.size in 2..3) return ContactMatch.Ambiguous(prefixed)
+
+        // Typos only: same first letter and very close ("Mervis" ≠ "Servis", "Derviş").
+        val q = qStems.maxByOrNull { it.length } ?: nq
         val fuzzy =
-            contacts.map { c -> c to (listOf(c.name) + c.name.split(' ')).maxOf { maxOf(TurkishText.similarity(q, it), TurkishText.similarity(nq, it)) } }
-                .filter { it.second >= 0.75 }
-                .sortedByDescending { it.second }
-                .distinctBy { it.first.name }
+            contacts.mapNotNull { c ->
+                val score = clean(c.name).split(' ').filter { it.isNotEmpty() && it[0] == q.firstOrNull() }.maxOfOrNull { w -> qStems.maxOf { TurkishText.similarity(it, w) } }
+                if (score != null && score >= 0.8) c to score else null
+            }.sortedByDescending { it.second }.distinctBy { it.first.phone.filter(Char::isDigit).takeLast(10) }
         return when {
             fuzzy.isEmpty() -> ContactMatch.NotFound
-            fuzzy.size == 1 || fuzzy[0].second - fuzzy[1].second > 0.1 -> ContactMatch.Unique(fuzzy[0].first)
-            else -> ContactMatch.Ambiguous(fuzzy.take(4).map { it.first })
+            fuzzy.size == 1 || fuzzy[0].second - fuzzy[1].second > 0.1 -> ContactMatch.Unique(fuzzy[0].first, sure = false)
+            else -> ContactMatch.Ambiguous(fuzzy.take(3).map { it.first })
         }
     }
 }
@@ -114,7 +134,9 @@ class AndroidContactResolver
                 val all = cachedContacts()
                 // User-defined nicknames ("annem", "kanka") win over name matching.
                 val aliasKey = TurkishText.normalize(query)
-                val alias = aliases.find(aliasKey) ?: aliases.find(TurkishText.normalize(query.replace(Regex("(y?[ıiuüae]|[ae]|y[ae])$"), "")))
+                val alias =
+                    aliases.find(aliasKey)
+                        ?: ContactMatcher.stems(query).sortedByDescending { it.length }.firstNotNullOfOrNull { aliases.find(it) }
                 if (alias != null) {
                     alias.phone?.let { return@withContext ContactMatch.Unique(Contact(alias.contactName, it)) }
                     val m = ContactMatcher.match(alias.contactName, all)
@@ -122,6 +144,15 @@ class AndroidContactResolver
                 }
                 ContactMatcher.match(query, all)
             }
+
+        override suspend fun learn(
+            query: String,
+            contact: Contact,
+        ) = withContext(Dispatchers.IO) {
+            // Remember the user's own word for this person ("mervişim"), so next time nobody is asked.
+            ContactMatcher.stems(query).maxByOrNull { it.length }?.let { aliases.upsert(AliasEntity(it, contact.name, contact.phone)) }
+            aliases.upsert(AliasEntity(TurkishText.normalize(query), contact.name, contact.phone))
+        }
 
         @Volatile private var cache: Pair<Long, List<Contact>>? = null
 

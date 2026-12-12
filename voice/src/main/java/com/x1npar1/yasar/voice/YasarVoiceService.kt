@@ -61,18 +61,18 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
         when (intent?.action) {
             ACTION_STOP -> {
                 EmergencyStop.stop("notification")
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_LISTEN -> {
                 session.onWake()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_TOGGLE_WAKE -> {
                 wakePaused = !wakePaused
-                if (!initialized) return START_STICKY
+                if (!initialized) return START_NOT_STICKY
                 if (wakePaused) wake.stop() else resumeWake()
                 notifyUpdate()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_SHUTDOWN -> {
                 stopSelf()
@@ -89,13 +89,15 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
         } catch (e: Exception) {
             // Android 14+ refuses mic FGS from the background (e.g. at boot without a11y); ask the user to tap.
             YasarLog.w("VoiceSvc", "startForeground refused", e)
+            // A repeated start from the background must never kill a service that is already listening.
+            if (initialized) return START_NOT_STICKY
             postStartHint(this)
             stopSelf()
             return START_NOT_STICKY
         }
         session.mic = this
         // Repeated start() calls (app, a11y hook, toggle) must not create a second recorder: init exactly once.
-        if (initialized) return START_STICKY
+        if (initialized) return START_NOT_STICKY
         initialized = true
         mutableState.value = ListenState.LOADING
         lifecycleScope.launch {
@@ -111,7 +113,7 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
                     if (!session.isActive) resumeWake()
                 }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun matcher() = WakePhraseMatcher(current.wakeVariants, current.stopWords, current.wakeSensitivity)
@@ -132,6 +134,28 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
     }
 
     override fun releaseForStt() = wake.stop()
+
+    override val frames: com.x1npar1.yasar.voice.stt.FrameSource?
+        get() =
+            if (wake.isListening && mutableState.value != ListenState.MIC_BLOCKED) {
+                com.x1npar1.yasar.voice.stt.FrameSource { t -> wake.tap = t?.let { f -> VoskWakeWordEngine.FrameTap { a, n -> f(a, n) } } }
+            } else {
+                null
+            }
+
+    override fun setWakeDecoding(on: Boolean) {
+        wake.decoding = on
+    }
+
+    /** Swiping YAŞAR away from recents closes it: listening stops and costs no battery (user setting). */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (current.stopWhenAppClosed) {
+            YasarLog.i("VoiceSvc", "app closed; stopping")
+            EmergencyStop.stop("app closed")
+            stopSelf()
+        }
+    }
 
     override fun listenForBargeIn(onHit: (WakeHit) -> Unit) {
         if (!wake.isLoaded) return
@@ -158,12 +182,13 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_yasar)
             .setContentTitle(if (wakePaused) "Yaşar duraklatıldı" else "Yaşar dinlemede")
-            .setContentText(if (wakePaused) "Uyandırma kelimesi kapalı" else "\"Hey Yaşar\" de. Ses cihazda işlenir.")
+            .setContentText(if (wakePaused) "Uyandırma kelimesi kapalı" else "\"Hey Yaşar\" ya da \"Yaşo\" de. Uygulamayı kapatınca dinleme durur.")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Dinle", pi(ACTION_LISTEN, 1)).build())
             .addAction(Notification.Action.Builder(null, "DURDUR", pi(ACTION_STOP, 2)).build())
             .addAction(Notification.Action.Builder(null, if (wakePaused) "Devam" else "Duraklat", pi(ACTION_TOGGLE_WAKE, 3)).build())
+            .addAction(Notification.Action.Builder(null, "Kapat", pi(ACTION_SHUTDOWN, 4)).build())
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }

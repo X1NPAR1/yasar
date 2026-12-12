@@ -19,7 +19,7 @@ class ToolRegistry(val tools: List<AgentTool> = defaultTools()) {
                 SendWhatsAppTool(), SendSmsTool(), CallTool(), FindContactTool(),
                 OpenAppTool(), SetAlarmTool(), SetTimerTool(), CalendarTool(),
                 MediaTool(), VolumeTool(), FlashlightTool(), SettingsPanelTool(), CameraTool(),
-                NavigateTool(), WebSearchTool(), OpenUrlTool(),
+                NavigateTool(), WebSearchTool(), OpenUrlTool(), PlayYouTubeTool(),
                 ReadNotificationsTool(), ReplyNotificationTool(),
                 SaveScreenshotTool(), ReadScreenTool(), LookAtScreenTool(),
                 TapTool(), TapTool(long = true), TypeTextTool(), PressEnterTool(), ScrollTool(), WaitTool(),

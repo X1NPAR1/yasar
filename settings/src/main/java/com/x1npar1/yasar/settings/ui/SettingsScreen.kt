@@ -196,9 +196,12 @@ private fun VoicePage(vm: SettingsViewModel) {
         SwitchRow("Uyanma sesi", s.wakeSound) { v -> vm.update { it.copy(wakeSound = v) } }
         SwitchRow("Titreşim", s.wakeVibrate) { v -> vm.update { it.copy(wakeVibrate = v) } }
         SwitchRow("Kilit ekranında göster", s.showOnLockScreen) { v -> vm.update { it.copy(showOnLockScreen = v) } }
+        SwitchRow("Uygulama kapatılınca dinlemeyi durdur", s.stopWhenAppClosed) { v -> vm.update { it.copy(stopWhenAppClosed = v) } }
     }
     Section("Konuşma") {
         ChoiceRow("Konuşma tanıma", listOf(SttEngine.ANDROID to "Android", SttEngine.ANDROID_OFFLINE to "Cihaz üstü"), s.sttEngine) { v -> vm.update { it.copy(sttEngine = v) } }
+        SwitchRow("Konuşurken araya girebileyim", s.bargeIn) { v -> vm.update { it.copy(bargeIn = v) } }
+        SliderRow("Sustuktan sonra bekleme", s.endSilenceSeconds.toFloat(), 1f..10f, 8, { "${it.roundToInt()} sn" }) { v -> vm.update { it.copy(endSilenceSeconds = v.roundToInt()) } }
         SliderRow("Takip modu", s.followUpSeconds.toFloat(), 0f..10f, 9, { if (it < 1) "kapalı" else "${it.roundToInt()} sn" }) { v -> vm.update { it.copy(followUpSeconds = v.roundToInt()) } }
         SliderRow("Konuşma hızı", s.ttsRate, 0.6f..1.6f, 9, { "%.1fx".format(it) }) { v -> vm.update { it.copy(ttsRate = v) } }
         SliderRow("Ses tonu", s.ttsPitch, 0.6f..1.6f, 9, { "%.1f".format(it) }) { v -> vm.update { it.copy(ttsPitch = v) } }

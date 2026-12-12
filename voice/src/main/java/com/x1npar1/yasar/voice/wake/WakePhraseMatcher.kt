@@ -67,7 +67,9 @@ class WakePhraseMatcher(
             // Locate the phrase in the word list and require every one of its words to be confident.
             for (i in 0..(words.size - needed.size)) {
                 if (needed.indices.all { words[i + it].first == needed[it] }) {
-                    return needed.indices.all { words[i + it].second >= minConfidence }
+                    // "hey/ey/hay" are short and unstressed; Vosk scores them 0.3-0.6 even when clearly said
+                    // (measured), which silently rejected real "Hey Yaşar"s. Only the name itself must be confident.
+                    return needed.indices.all { words[i + it].second >= if (needed[it] in FILLERS) FILLER_CONFIDENCE else minConfidence }
                 }
             }
             return false
@@ -87,6 +89,9 @@ class WakePhraseMatcher(
     private fun norm(s: String) = s.lowercase(java.util.Locale.forLanguageTag("tr")).trim().replace(Regex("\\s+"), " ")
 
     private companion object {
+        val FILLERS = setOf("hey", "hay", "ey")
+        const val FILLER_CONFIDENCE = 0.15
+
         // "yaşo" is not in the Vosk vocabulary, but "yaş" + "o" are, so the two-word form catches it.
         val BUILTIN_VARIANTS = listOf("hey yaşar", "hay yaşar", "ey yaşar", "hey yaşa", "hey yaş o", "hay yaş o", "yaş o", "ey yaş o")
     }

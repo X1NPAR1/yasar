@@ -65,4 +65,23 @@ class WakeTest {
         assertThat(gate.isOpen).isFalse()
         assertThat(EnergyGate.isSilent(ShortArray(480))).isTrue()
     }
+
+    @Test fun `barge-in needs sustained loud speech`() {
+        val d = com.x1npar1.yasar.voice.session.BargeInDetector()
+        val quiet = ShortArray(480) { ((it % 7) - 3).toShort() }
+        val loud = ShortArray(480) { (8000 * sin(it / 5.0)).toInt().toShort() }
+        repeat(50) { assertThat(d.process(quiet)).isNull() }
+        repeat(3) { assertThat(d.process(loud)).isNull() } // a cough is not an interruption
+        repeat(10) { d.process(quiet) }
+        var hit: List<ShortArray>? = null
+        repeat(12) { hit = hit ?: d.process(loud) }
+        assertThat(hit).isNotNull()
+        assertThat(hit!!.size).isAtLeast(10)
+    }
+
+    @Test fun `soft hey with a clear name still wakes`() {
+        // Measured on Turkish TTS audio: "hey" 0.37, "yaşar" 1.0.
+        assertThat(m.onResult(res("hey" to 0.37, "yaşar" to 1.0))).isEqualTo(WakeHit.WAKE)
+        assertThat(m.onResult(res("hey" to 0.9, "yaşar" to 0.3))).isEqualTo(WakeHit.NONE)
+    }
 }

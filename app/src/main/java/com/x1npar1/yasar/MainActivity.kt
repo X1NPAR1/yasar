@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
         // which a service started from the background (boot, accessibility hook) does not get.
         lifecycleScope.launch {
             val s = settings.current()
-            if (s.onboardingDone && s.wakeEnabled) YasarVoiceService.start(this@MainActivity)
+            if (s.wakeEnabled) YasarVoiceService.start(this@MainActivity)
             session.ensureFreshConversation()
         }
     }

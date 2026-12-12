@@ -49,6 +49,11 @@ object OfflineIntentParser {
             RegexOption.IGNORE_CASE,
         )
 
+    /** "şu filmi", "Şımarık'ı" → the bare title. */
+    private fun cleanVideoQuery(q: String): String =
+        q.trim().replace(Regex("^(şu|su|bu|bir)\\s+"), "").replace(Regex("\\s+(filmini|filmi|şarkısını|sarkisini|şarkıyı|videosunu|videoyu|klibini|dizisini)$"), "")
+            .replace(Regex("['’](y?[ıiuü]|n[ıiuü])$"), "").trim()
+
     fun parse(raw: String): OfflineCommand? {
         val n = TurkishText.normalize(raw)
         val lower = raw.lowercase(java.util.Locale.forLanguageTag("tr")).trim().trimEnd('.', '!', '?')
@@ -70,6 +75,12 @@ object OfflineIntentParser {
                 return OfflineCommand(tool, obj("contact" to who, "text" to text))
             }
         }
+
+        // "YouTube'dan Kurtlar Vadisi aç", "youtubede tarkan şımarık çal", "Şımarık'ı YouTube'dan aç"
+        Regex("^(?:youtube|yutup|yutub)\\S*\\s+(.+?)\\s+(?:aç|ac|izle|oynat|çal|cal|dinle|başlat|baslat)\\S*$", RegexOption.IGNORE_CASE).find(lower)
+            ?.let { return OfflineCommand("play_youtube", obj("query" to cleanVideoQuery(it.groupValues[1]))) }
+        Regex("^(.+?)\\s+(?:youtube|yutup|yutub)\\S*\\s+(?:aç|ac|izle|oynat|çal|cal|dinle|başlat|baslat)\\S*$", RegexOption.IGNORE_CASE).find(lower)
+            ?.let { return OfflineCommand("play_youtube", obj("query" to cleanVideoQuery(it.groupValues[1]))) }
 
         if (Regex("\\bekran ?(goruntusu|resmi)\\b").containsMatchIn(n)) return OfflineCommand("save_screenshot", obj())
         if (Regex("\\bfener\\w*\\b.*\\b(kapat|sondur)").containsMatchIn(n)) return OfflineCommand("flashlight", obj("on" to false))

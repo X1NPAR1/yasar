@@ -45,12 +45,12 @@ class YasarApp : Application() {
         YasarAccessibilityService.onConnectedHook = { ctx ->
             appScope.launch {
                 val s = settings.current()
-                if (s.onboardingDone && s.wakeEnabled && !YasarVoiceService.running) YasarVoiceService.start(ctx)
+                if (s.onboardingDone && s.wakeEnabled && !s.stopWhenAppClosed && !YasarVoiceService.running) YasarVoiceService.start(ctx)
             }
         }
         appScope.launch {
             val s = settings.current()
-            YasarLog.debugEnabled = s.debugLog
+            YasarLog.debugEnabled = s.debugLog || BuildConfig.DEBUG
             // Retention policy (prompt §2.2): drop conversation history older than the configured window.
             messages.deleteOlderThan(System.currentTimeMillis() - s.historyRetentionDays * DAY_MS)
             if (!s.keepHistory) messages.clear()

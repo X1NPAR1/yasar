@@ -1,5 +1,7 @@
 package com.x1npar1.yasar.ui.chat
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -374,7 +376,19 @@ private fun ConfirmCard(
         modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(text, style = MaterialTheme.typography.bodyLarge)
+            val question = text.substringBefore(com.x1npar1.yasar.agent.tools.CONFIRM_DETAIL)
+            Text(question, style = MaterialTheme.typography.bodyLarge)
+            if (question != text) {
+                Text(
+                    text.substringAfter(com.x1npar1.yasar.agent.tools.CONFIRM_DETAIL),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier =
+                        Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                            .padding(12.dp),
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { onConfirm(true) }) { Text("Evet, yap") }
                 OutlinedButton(onClick = { onConfirm(false) }) { Text("Vazgeç") }
@@ -468,18 +482,19 @@ fun LiveMode(
                 when {
                     ui.state == AssistantState.LISTENING -> ui.partial.ifEmpty { "Dinliyorum…" }
                     ui.streaming.isNotEmpty() -> ui.streaming
+                    ui.confirmText != null -> ui.confirmText.orEmpty().replace(com.x1npar1.yasar.agent.tools.CONFIRM_DETAIL, "\n\n")
                     ui.reply.isNotEmpty() && ui.state == AssistantState.SPEAKING -> ui.reply
-                    ui.state == AssistantState.AWAITING_CONFIRMATION -> ui.confirmText.orEmpty()
                     ui.steps.isNotEmpty() -> ui.steps.last()
                     ui.state == AssistantState.THINKING -> "Düşünüyorum…"
                     else -> "Konuşmak için küreye dokun"
                 }
+            // Long answers or messages scroll instead of being cut off.
             Text(
-                com.x1npar1.yasar.voice.session.SpeechText.clean(caption).takeLast(280),
+                com.x1npar1.yasar.voice.session.SpeechText.clean(caption),
                 color = Color.White.copy(alpha = 0.9f),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().weight(2f, fill = false).verticalScroll(androidx.compose.foundation.rememberScrollState()),
             )
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {

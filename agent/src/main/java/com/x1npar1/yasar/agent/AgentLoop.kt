@@ -112,7 +112,8 @@ class AgentLoop(
         var screen: ScreenState? = if (device.isReady) runCatching { device.screen() }.getOrNull() else null
 
         val messages = mutableListOf<ChatMessage>()
-        messages += ChatMessage(Role.SYSTEM, buildSystemPrompt(settings, screen))
+        val facts = runCatching { memory.recall() }.getOrDefault(emptyList()).takeLast(MEMORY_FACTS)
+        messages += ChatMessage(Role.SYSTEM, buildSystemPrompt(settings, screen) + memoryBlock(facts))
         messages += history.takeLast(HISTORY_TURNS * 2)
         messages += ChatMessage(Role.USER, buildString {
             append(command)
@@ -352,6 +353,11 @@ class AgentLoop(
         messages.indices.filter { messages[it].imagePngBase64 != null }.dropLast(1).forEach { i -> messages[i] = messages[i].copy(imagePngBase64 = null) }
     }
 
+    /** What the user asked YAŞAR to remember ("hafıza"), so every conversation knows it. */
+    private fun memoryBlock(facts: List<String>): String =
+        if (facts.isEmpty()) "" else "\n\n## Kullanıcı hakkında hatırladıkların\n" + facts.joinToString("\n") { "- $it" } +
+            "\nBunları doğal kullan; kullanıcı yeni bir bilgi/tercih söyleyip \"unutma\" derse remember aracıyla kaydet."
+
     private fun buildSystemPrompt(
         s: YasarSettings,
         screen: ScreenState?,
@@ -399,8 +405,10 @@ class AgentLoop(
     }
 
     private companion object {
+        const val MEMORY_FACTS = 40
+
         val FAST_TOOLS =
-            setOf("send_whatsapp", "send_sms", "call_contact", "set_alarm", "set_timer", "flashlight", "set_volume", "media_control", "save_screenshot")
+            setOf("send_whatsapp", "send_sms", "call_contact", "set_alarm", "set_timer", "flashlight", "set_volume", "media_control", "save_screenshot", "play_youtube")
         const val HISTORY_TURNS = 6
         const val MAX_REPEATS = 2
         const val MAX_CLARIFY = 3

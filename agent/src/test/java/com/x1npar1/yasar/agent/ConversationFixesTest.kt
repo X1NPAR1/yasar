@@ -57,4 +57,62 @@ class ConversationFixesTest {
         assertThat(c.args["contact"]!!.jsonPrimitive.content).isEqualTo("Ahmet")
         assertThat(c.args["text"]!!.jsonPrimitive.content).isEqualTo("geliyorum")
     }
+
+    private val phoneBook =
+        listOf(
+            com.x1npar1.yasar.agent.tools.Contact("Mervişimmm", "05346302012"),
+            com.x1npar1.yasar.agent.tools.Contact("Arçelik Servis", "02328555800"),
+            com.x1npar1.yasar.agent.tools.Contact("Derviş Yusuf Yeğenoğlu", "05438656400"),
+            com.x1npar1.yasar.agent.tools.Contact("Hasan Şenol Gea Servis", "05321717590"),
+        )
+
+    @Test fun `stretched nickname matches only that person`() {
+        for (q in listOf("Mervişime", "mervişim", "Merviş")) {
+            val m = com.x1npar1.yasar.agent.android.ContactMatcher.match(q, phoneBook)
+            assertThat(m).isInstanceOf(com.x1npar1.yasar.agent.tools.ContactMatch.Unique::class.java)
+            assertThat((m as com.x1npar1.yasar.agent.tools.ContactMatch.Unique).contact.name).isEqualTo("Mervişimmm")
+        }
+    }
+
+    @Test fun `ordinal answer picks from the listed options`() {
+        val opts = phoneBook.take(3)
+        assertThat(com.x1npar1.yasar.agent.tools.pickOption("birinci", opts)!!.name).isEqualTo("Mervişimmm")
+        assertThat(com.x1npar1.yasar.agent.tools.pickOption("ikincisi", opts)!!.name).isEqualTo("Arçelik Servis")
+        assertThat(com.x1npar1.yasar.agent.tools.pickOption("Derviş olan", opts)!!.name).isEqualTo("Derviş Yusuf Yeğenoğlu")
+        assertThat(com.x1npar1.yasar.agent.tools.pickOption("bilmiyorum", opts)).isNull()
+    }
+
+    @Test fun `youtube requests play directly`() {
+        for ((cmd, q) in listOf(
+            "YouTube'dan Kurtlar Vadisi Pusu aç" to "kurtlar vadisi pusu",
+            "youtubede tarkan şımarık çal" to "tarkan şımarık",
+            "Şımarık'ı YouTube'dan aç" to "şımarık",
+            "YouTube'dan şu filmi aç Recep İvedik" to null,
+        )) {
+            val c = OfflineIntentParser.parse(cmd)
+            if (q == null) continue
+            assertThat(c!!.tool).isEqualTo("play_youtube")
+            assertThat(c.args["query"]!!.jsonPrimitive.content).isEqualTo(q)
+        }
+        assertThat(OfflineIntentParser.parse("YouTube'u aç")?.tool).isNotEqualTo("play_youtube")
+        assertThat(com.x1npar1.yasar.agent.tools.youTubeIdFromHtml("x\"videoRenderer\":{\"videoId\":\"dQw4w9WgXcQ\",")).isEqualTo("dQw4w9WgXcQ")
+    }
+
+    @Test fun `long messages are described, not read aloud`() {
+        val recipe = (1..20).joinToString("\n") { "Adım $it: karıştır" }
+        val q = com.x1npar1.yasar.agent.tools.quoteForConfirm(recipe)
+        assertThat(q.length).isLessThan(120)
+        assertThat(com.x1npar1.yasar.agent.tools.fullTextBlock(recipe)).contains("Adım 20")
+        assertThat(com.x1npar1.yasar.agent.tools.fullTextBlock("geliyorum")).isEmpty()
+    }
+
+    @Test fun `merve never suggests erdal or mervisim`() {
+        val book = phoneBook + listOf(Contact("Merve Kaya", "05551112233"), Contact("Erdal", "05559998877"))
+        for (q in listOf("Merve", "Merve'ye", "merveye")) {
+            val m = ContactMatcher.match(q, book)
+            assertThat(m).isInstanceOf(ContactMatch.Unique::class.java)
+            assertThat((m as ContactMatch.Unique).contact.name).isEqualTo("Merve Kaya")
+        }
+        assertThat(ContactMatcher.match("Merve", listOf(Contact("Erdal", "05559998877")))).isEqualTo(ContactMatch.NotFound)
+    }
 }

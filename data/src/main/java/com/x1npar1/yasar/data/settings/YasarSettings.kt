@@ -33,7 +33,13 @@ data class YasarSettings(
     val wakeEnabled: Boolean = true,
     val wakeSensitivity: Float = 0.5f,
     val wakeVariants: List<String> = DEFAULT_WAKE_VARIANTS,
-    val followUpSeconds: Int = 6,
+    val followUpSeconds: Int = 8,
+    /** Talking over Yaşar stops its voice and listens (ChatGPT-style interruption). */
+    val bargeIn: Boolean = true,
+    /** How long to wait after the user stops talking before acting (1-10 s); room to add a thought. */
+    val endSilenceSeconds: Int = 3,
+    /** Closing the app (swiping it away) stops background listening, so it costs no battery. */
+    val stopWhenAppClosed: Boolean = true,
     val wakeSound: Boolean = true,
     val wakeVibrate: Boolean = true,
     val sttEngine: SttEngine = SttEngine.ANDROID,
