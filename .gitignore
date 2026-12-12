@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+*.jks
+*.keystore
+keystore.properties
+.claude/skills/usage-guard/usage-log.txt
+.claude/settings.local.json
