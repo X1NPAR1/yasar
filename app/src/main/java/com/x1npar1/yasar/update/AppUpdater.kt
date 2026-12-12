@@ -56,6 +56,7 @@ object AppUpdater {
 
     private const val LATEST_URL = "https://api.github.com/repos/X1NPAR1/yasar/releases/latest"
     const val CHECK_INTERVAL_MS = 6 * 3600_000L
+    private const val PERMISSION_POLL_MS = 5_000L
     private const val ACTION_STATUS = "com.x1npar1.yasar.update.STATUS"
 
     private val http =
@@ -112,7 +113,14 @@ object AppUpdater {
         delay(30_000)
         while (true) {
             run(context, install = true)
-            delay(CHECK_INTERVAL_MS)
+            // Waiting for the one-time install permission: install as soon as the user grants it.
+            var waited = 0L
+            while (state.value is State.NeedsPermission && waited < CHECK_INTERVAL_MS) {
+                delay(PERMISSION_POLL_MS)
+                waited += PERMISSION_POLL_MS
+                if (canInstall(context)) run(context, install = true)
+            }
+            if (waited < CHECK_INTERVAL_MS) delay(CHECK_INTERVAL_MS)
         }
     }
 
