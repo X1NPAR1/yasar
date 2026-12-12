@@ -1,0 +1,19 @@
+{
+ "app": "Spotify",
+ "packages": [
+  "com.spotify.music"
+ ],
+ "version": 1,
+ "aliases": [
+  "spotify",
+  "spotifay"
+ ],
+ "landmarks": {},
+ "flows": {
+  "play": [
+   "prefer media tool for play/pause/next",
+   "search: open_url spotify:search:<q>",
+   "tap first track"
+  ]
+ }
+}

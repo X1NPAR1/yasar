@@ -1,0 +1,37 @@
+{
+ "app": "WhatsApp",
+ "packages": [
+  "com.whatsapp",
+  "com.whatsapp.w4b"
+ ],
+ "version": 1,
+ "aliases": [
+  "whatsapp",
+  "vatsap",
+  "wp",
+  "whatsap"
+ ],
+ "landmarks": {
+  "search": "com.whatsapp:id/menuitem_search",
+  "search_input": "com.whatsapp:id/search_input",
+  "chat_row": "com.whatsapp:id/conversations_row_contact_name",
+  "message_box": "com.whatsapp:id/entry",
+  "send": "com.whatsapp:id/send",
+  "voice_note": "com.whatsapp:id/voice_note_btn",
+  "conversation_title": "com.whatsapp:id/conversation_contact_name"
+ },
+ "flows": {
+  "send_message": [
+   "prefer send_whatsapp tool (wa.me deep link with phone)",
+   "else: open_app WhatsApp",
+   "tap search",
+   "type contact name",
+   "tap matching chat row",
+   "type into message_box",
+   "CONFIRM with user",
+   "tap send",
+   "verify text appears in conversation"
+  ]
+ },
+ "notes": "send button only appears after text is typed; never tap voice_note."
+}

@@ -1,0 +1,16 @@
+{
+ "app": "Galeri",
+ "packages": [
+  "com.google.android.apps.photos",
+  "com.sec.android.gallery3d",
+  "com.miui.gallery"
+ ],
+ "version": 1,
+ "aliases": [
+  "galeri",
+  "fotoğraflar",
+  "photos"
+ ],
+ "landmarks": {},
+ "flows": {}
+}

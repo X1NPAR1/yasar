@@ -1,0 +1,21 @@
+{
+ "app": "Ayarlar",
+ "packages": [
+  "com.android.settings"
+ ],
+ "version": 1,
+ "aliases": [
+  "ayarlar",
+  "settings"
+ ],
+ "landmarks": {
+  "search": "com.android.settings:id/search_action_bar"
+ },
+ "flows": {
+  "change_setting": [
+   "prefer open_settings_panel tool (wifi, bluetooth, internet, volume, nfc)",
+   "else search setting by name"
+  ]
+ },
+ "notes": "Setting changes are HIGH risk: confirm first."
+}

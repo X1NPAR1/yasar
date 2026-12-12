@@ -1,0 +1,27 @@
+{
+ "app": "Telegram",
+ "packages": [
+  "org.telegram.messenger",
+  "org.telegram.messenger.web"
+ ],
+ "version": 1,
+ "aliases": [
+  "telegram",
+  "tg"
+ ],
+ "landmarks": {},
+ "flows": {
+  "send_message": [
+   "open_app Telegram",
+   "tap search (magnifier icon, top right)",
+   "type contact",
+   "tap result",
+   "tap 'Message' field",
+   "type text",
+   "CONFIRM",
+   "tap Send icon",
+   "verify"
+  ]
+ },
+ "notes": "Telegram uses few resource ids; rely on labels 'Search', 'Message', 'Send'."
+}

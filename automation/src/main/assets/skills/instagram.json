@@ -1,0 +1,29 @@
+{
+ "app": "Instagram",
+ "packages": [
+  "com.instagram.android"
+ ],
+ "version": 1,
+ "aliases": [
+  "instagram",
+  "insta"
+ ],
+ "landmarks": {
+  "dm_inbox": "com.instagram.android:id/action_bar_inbox_button",
+  "message_box": "com.instagram.android:id/row_thread_composer_edittext",
+  "send": "com.instagram.android:id/row_thread_composer_send_button_container"
+ },
+ "flows": {
+  "send_dm": [
+   "open_app Instagram",
+   "tap dm_inbox",
+   "tap search",
+   "type user",
+   "tap result",
+   "type into message_box",
+   "CONFIRM",
+   "tap send",
+   "verify"
+  ]
+ }
+}

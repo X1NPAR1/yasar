@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_label">Yaşar Asistan</string>
+    <string name="a11y_description">Yaşar, sesli komutlarınızla telefonu sizin yerinize kullanabilmek için ekrandaki öğeleri okur, dokunur, kaydırır ve yazı yazar. Ekran içeriği yalnızca bir komut sırasında ve yalnızca seçtiğiniz yapay zeka sağlayıcısına gönderilir. Bankacılık, ödeme ve şifre ekranlarında otomasyon kapalıdır.</string>
+    <string name="notif_listener_label">Yaşar bildirim okuyucu</string>
+</resources>

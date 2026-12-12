@@ -1,0 +1,18 @@
+{
+ "app": "Google Maps",
+ "packages": [
+  "com.google.android.apps.maps"
+ ],
+ "version": 1,
+ "aliases": [
+  "harita",
+  "maps",
+  "google haritalar"
+ ],
+ "landmarks": {},
+ "flows": {
+  "navigate": [
+   "prefer navigate tool (google.navigation:q=<dest>)"
+  ]
+ }
+}

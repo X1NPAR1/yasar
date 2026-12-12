@@ -1,0 +1,21 @@
+{
+ "app": "Kamera",
+ "packages": [
+  "com.android.camera",
+  "com.google.android.GoogleCamera",
+  "com.sec.android.app.camera",
+  "com.android.camera2"
+ ],
+ "version": 1,
+ "aliases": [
+  "kamera",
+  "camera"
+ ],
+ "landmarks": {},
+ "flows": {
+  "photo": [
+   "camera tool opens STILL_IMAGE_CAMERA",
+   "tap shutter (label 'Shutter'/'Deklanşör'/'Fotoğraf çek')"
+  ]
+ }
+}

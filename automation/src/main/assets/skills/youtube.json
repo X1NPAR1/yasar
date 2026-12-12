@@ -1,0 +1,21 @@
+{
+ "app": "YouTube",
+ "packages": [
+  "com.google.android.youtube"
+ ],
+ "version": 1,
+ "aliases": [
+  "youtube",
+  "yutup"
+ ],
+ "landmarks": {
+  "search": "com.google.android.youtube:id/menu_item_view",
+  "search_input": "com.google.android.youtube:id/search_edit_text"
+ },
+ "flows": {
+  "search_play": [
+   "prefer intent: open_url https://www.youtube.com/results?search_query=<q>",
+   "tap first video result"
+  ]
+ }
+}
