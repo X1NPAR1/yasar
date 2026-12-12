@@ -36,8 +36,17 @@ import com.x1npar1.yasar.data.secure.KeyStore
 import com.x1npar1.yasar.data.settings.SettingsSource
 import com.x1npar1.yasar.data.settings.YasarSettings
 import com.x1npar1.yasar.settings.ui.SettingsScreen
-import com.x1npar1.yasar.ui.HomeScreen
-import com.x1npar1.yasar.ui.HomeStatus
+import com.x1npar1.yasar.ui.chat.ChatActions
+import com.x1npar1.yasar.ui.chat.ChatScreen
+import com.x1npar1.yasar.ui.chat.ChatStatus
+import com.x1npar1.yasar.ui.chat.ConversationDrawer
+import com.x1npar1.yasar.ui.chat.Issue
+import com.x1npar1.yasar.ui.chat.LiveMode
+import com.x1npar1.yasar.voice.ListenState
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import com.x1npar1.yasar.ui.Permissions
 import com.x1npar1.yasar.ui.PermissionsScreen
 import com.x1npar1.yasar.voice.YasarVoiceService
@@ -98,6 +107,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.x1npar1.yasar.core.EmergencyStop.appVisible.value = true
+        // Starting the mic service while our window is visible grants Android's "while-in-use" microphone access,
+        // which a service started from the background (boot, accessibility hook) does not get.
+        lifecycleScope.launch {
+            val s = settings.current()
+            if (s.onboardingDone && s.wakeEnabled) YasarVoiceService.start(this@MainActivity)
+            session.ensureFreshConversation()
+        }
+    }
+
+    override fun onStop() {
+        com.x1npar1.yasar.core.EmergencyStop.appVisible.value = false
+        super.onStop()
+    }
+
     @Composable
     private fun Home(
         s: YasarSettings,
@@ -106,10 +132,13 @@ class MainActivity : ComponentActivity() {
     ) {
         val ui by session.ui.collectAsStateWithLifecycle()
         val convo by session.conversation.collectAsStateWithLifecycle()
-        val msgs by remember(convo) { messages.inConversation(convo, 100) }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val listen by YasarVoiceService.state.collectAsStateWithLifecycle()
+        val msgs by remember(convo) { messages.inConversation(convo, 200) }.collectAsStateWithLifecycle(initialValue = emptyList())
         val convos by remember { messages.conversations() }.collectAsStateWithLifecycle(initialValue = emptyList())
-        var showHistory by remember { mutableStateOf(false) }
+        val drawer = rememberDrawerState(DrawerValue.Closed)
+        val scope = rememberCoroutineScope()
         var showA11yHelp by remember { mutableStateOf(false) }
+        var live by remember { mutableStateOf(false) }
         if (showA11yHelp) {
             com.x1npar1.yasar.ui.AccessibilityHelpDialog(
                 onAppInfo = {
@@ -122,57 +151,98 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { showA11yHelp = false },
             )
         }
-        val scope = rememberCoroutineScope()
-        if (showHistory) {
-            com.x1npar1.yasar.ui.HistoryDialog(
-                conversations = convos,
-                current = convo,
-                onOpen = { session.openConversation(it); showHistory = false },
-                onDelete = { id ->
-                    scope.launch {
-                        messages.deleteConversation(id)
-                        if (id == convo) session.newConversation()
-                    }
-                },
-                onNew = { session.newConversation(); showHistory = false },
-                onDismiss = { showHistory = false },
-            )
-        }
         var tick by remember { mutableIntStateOf(0) }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { tick++ } }
-        val status =
-            remember(tick, ui.active) {
-                HomeStatus(
-                    listening = YasarVoiceService.running,
-                    a11y = Permissions.accessibilityEnabled(this),
-                    hasKey = ApiKeyType.entries.any { keys.get(it) != null },
-                    wakeEnabled = s.wakeEnabled,
-                )
-            }
-        HomeScreen(
-            status = status,
-            state = ui.state,
-            level = ui.level,
-            reply = ui.reply,
-            messages = msgs,
-            onToggleListening = { on ->
-                if (on) YasarVoiceService.start(this) else YasarVoiceService.start(this, YasarVoiceService.ACTION_SHUTDOWN)
-                tick++
-            },
-            onTalk = { session.onWake() },
-            onSend = { session.submitText(it) },
-            onSettings = onSettings,
-            onFix = { what ->
-                when (what) {
-                    "a11y" -> showA11yHelp = true
-                    "key" -> onSettings()
-                    else -> onPermissions()
+        val issue =
+            remember(tick, listen, s.wakeEnabled) {
+                when {
+                    listen == ListenState.MIC_BLOCKED -> Issue.MIC_BLOCKED
+                    !s.wakeEnabled -> Issue.WAKE_OFF
+                    !Permissions.accessibilityEnabled(this) -> Issue.A11Y_OFF
+                    ApiKeyType.entries.none { keys.get(it) != null } -> Issue.NO_KEY
+                    else -> null
                 }
+            }
+        val actions =
+            ChatActions(
+                onSend = { session.submitText(it) },
+                onMic = { session.onWake() },
+                onLive = {
+                    live = true
+                    session.onWake()
+                },
+                onStop = { session.stopAll("kullanıcı durdurdu") },
+                onConfirm = { session.confirmFromUi(it) },
+                onNewChat = { session.newConversation() },
+                onMenu = { scope.launch { drawer.open() } },
+                onFix = { i ->
+                    when (i) {
+                        Issue.A11Y_OFF -> showA11yHelp = true
+                        Issue.NO_KEY -> onSettings()
+                        Issue.WAKE_OFF ->
+                            lifecycleScope.launch {
+                                settings.update { it.copy(wakeEnabled = true) }
+                                YasarVoiceService.start(this@MainActivity)
+                            }
+                        Issue.MIC_BLOCKED -> {
+                            // Restarting while visible re-acquires the microphone.
+                            YasarVoiceService.start(this, YasarVoiceService.ACTION_SHUTDOWN)
+                            window.decorView.postDelayed({ YasarVoiceService.start(this) }, 600)
+                        }
+                    }
+                },
+                onSpeak = { session.speakAgain(it) },
+            )
+        ModalNavigationDrawer(
+            drawerState = drawer,
+            drawerContent = {
+                ConversationDrawer(
+                    conversations = convos,
+                    current = convo,
+                    onNew = {
+                        session.newConversation()
+                        scope.launch { drawer.close() }
+                    },
+                    onOpen = {
+                        session.openConversation(it)
+                        scope.launch { drawer.close() }
+                    },
+                    onDelete = { id ->
+                        scope.launch {
+                            messages.deleteConversation(id)
+                            if (id == convo) session.newConversation()
+                        }
+                    },
+                    onSettings = {
+                        scope.launch { drawer.close() }
+                        onSettings()
+                    },
+                    onPermissions = {
+                        scope.launch { drawer.close() }
+                        onPermissions()
+                    },
+                )
             },
-            banner = { com.x1npar1.yasar.update.UpdateBanner() },
-            onNewChat = { session.newConversation() },
-            onHistory = { showHistory = true },
-        )
+        ) {
+            ChatScreen(
+                messages = msgs,
+                ui = ui,
+                status = ChatStatus(listen, issue),
+                actions = actions,
+                banner = { com.x1npar1.yasar.update.UpdateBanner() },
+            )
+        }
+        if (live) {
+            BackHandler { live = false; session.stopAll("canlı mod kapandı") }
+            LiveMode(
+                ui = ui,
+                onClose = {
+                    live = false
+                    session.stopAll("canlı mod kapandı")
+                },
+                onTap = { if (!ui.active) session.onWake() },
+            )
+        }
     }
 }

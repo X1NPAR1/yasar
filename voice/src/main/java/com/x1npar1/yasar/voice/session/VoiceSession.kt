@@ -55,6 +55,8 @@ data class SessionUi(
     val level: Float = 0f,
     val confirmText: String? = null,
     val notice: String? = null,
+    /** Answer text as it streams from the model, before it is final. */
+    val streaming: String = "",
 )
 
 /** Hooks the voice service installs so the session can pause/resume the wake engine around mic use. */
@@ -107,7 +109,7 @@ class VoiceSession
         private var focus: AudioFocusRequest? = null
 
         init {
-            scope.launch { mutableConversation.value = messages.latestConversation() ?: System.currentTimeMillis() }
+            scope.launch { ensureFreshConversation() }
             scope.launch { EmergencyStop.requests.collect { stopAll("acil durdurma: $it") } }
             scope.launch {
                 router.events.collect { e ->
@@ -125,6 +127,21 @@ class VoiceSession
         fun newConversation() {
             mutableConversation.value = System.currentTimeMillis()
             mutableUi.update { it.copy(userText = "", reply = "", steps = emptyList()) }
+        }
+
+        /**
+         * Time-based continuity: a conversation idle for more than 30 minutes is closed and the next message starts
+         * a new one; anything sooner continues where the user left off (also across app restarts).
+         */
+        suspend fun ensureFreshConversation() {
+            val current = mutableConversation.value.takeIf { it != 0L } ?: messages.latestConversation()
+            val last = current?.let { messages.lastOf(it, 1).firstOrNull()?.timestamp }
+            val now = System.currentTimeMillis()
+            mutableConversation.value = ConversationPolicy.choose(current, last, now)
+        }
+
+        fun speakAgain(text: String) {
+            scope.launch { runCatching { tts.speak(SpeechText.clean(text)) } }
         }
 
         fun openConversation(id: Long) {
@@ -178,6 +195,11 @@ class VoiceSession
             YasarLog.i("Session", "stop: $reason")
             uiConfirm?.complete(false)
             agentJob?.cancel()
+            speechQueue?.close()
+            speechJob?.cancel()
+            speechQueue = null
+            speechJob = null
+            resetStream()
             runCatching { tts.stop() }
             stt.destroy()
             sessionJob?.cancel()
@@ -193,6 +215,7 @@ class VoiceSession
                 channel.say("Yeni bir sohbet açtım.")
                 return
             }
+            ensureFreshConversation()
             val convo = conversation.value
             // Recent turns of this conversation, oldest first, so "ona da yaz", "az önceki" can be resolved.
             val history =
@@ -231,7 +254,72 @@ class VoiceSession
                 is AgentEvent.Confirming -> Unit
                 is AgentEvent.ToolRan -> if (!e.ok) YasarLog.d("Session", "tool ${e.tool} failed: ${e.message}")
                 is AgentEvent.Offline -> notice("Çevrimdışı/sınırlı mod")
+                is AgentEvent.Delta -> onDelta(e.text)
+                AgentEvent.DeltaReset -> resetStream()
             }
+        }
+
+        // --- Streaming speech: whole sentences are spoken while the rest of the answer is still arriving. ---
+        private val streamBuf = StringBuilder()
+        private var streamSpoken = 0
+        private var speechQueue: kotlinx.coroutines.channels.Channel<String>? = null
+        private var speechJob: Job? = null
+
+        private fun onDelta(piece: String) {
+            streamBuf.append(piece)
+            val text = streamBuf.toString()
+            mutableUi.update { it.copy(streaming = text, state = AssistantState.SPEAKING) }
+            if (com.x1npar1.yasar.agent.TextToolCallParser.looksLikeCode(text)) return
+            val end = lastSentenceEnd(text)
+            if (end > streamSpoken) {
+                val sentence = text.substring(streamSpoken, end)
+                streamSpoken = end
+                enqueueSpeech(sentence)
+            }
+        }
+
+        private fun enqueueSpeech(sentence: String) {
+            val clean = SpeechText.clean(sentence)
+            if (clean.isBlank()) return
+            val q = speechQueue ?: kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED).also { ch ->
+                speechQueue = ch
+                speechJob = scope.launch { for (s in ch) runCatching { tts.speak(s) } }
+            }
+            q.trySend(clean)
+        }
+
+        private fun resetStream() {
+            streamBuf.clear()
+            streamSpoken = 0
+            mutableUi.update { it.copy(streaming = "") }
+        }
+
+        /** Waits until streamed sentences are spoken; returns what of [final] is still unspoken. */
+        private suspend fun finishStream(final: String): String {
+            val spokenPrefix = streamBuf.substring(0, streamSpoken)
+            speechQueue?.close()
+            speechJob?.join()
+            speechQueue = null
+            speechJob = null
+            val rest =
+                when {
+                    streamSpoken == 0 -> final
+                    final.startsWith(spokenPrefix) -> final.substring(spokenPrefix.length)
+                    else -> ""
+                }
+            resetStream()
+            return rest
+        }
+
+        private fun lastSentenceEnd(t: String): Int {
+            var idx = -1
+            for (i in t.indices) {
+                if (t[i] in ".!?\n" && (i + 1 == t.length || t[i + 1].isWhitespace())) {
+                    // Skip decimals/abbreviations like "3.5" (next char is a digit) — handled by the whitespace check.
+                    idx = i + 1
+                }
+            }
+            return if (idx > 0 && t.substring(0, idx).trim().isNotEmpty()) idx else -1
         }
 
         private fun notice(text: String) = mutableUi.update { it.copy(notice = text) }
@@ -239,7 +327,8 @@ class VoiceSession
         private val channel =
             object : UserChannel {
                 override suspend fun say(text: String) {
-                    mutableUi.update { it.copy(reply = text, state = AssistantState.SPEAKING) }
+                    val rest = finishStream(text)
+                    mutableUi.update { it.copy(reply = text, streaming = "", state = AssistantState.SPEAKING) }
                     bargedIn = false
                     mic?.listenForBargeIn { hit ->
                         when (hit) {
@@ -251,7 +340,7 @@ class VoiceSession
                             WakeHit.NONE -> Unit
                         }
                     }
-                    tts.speak(text)
+                    if (rest.isNotBlank()) tts.speak(SpeechText.clean(rest))
                     mutableUi.update { it.copy(state = AssistantState.THINKING) }
                 }
 

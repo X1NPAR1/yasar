@@ -35,7 +35,15 @@ Ayarlar > Hesaplar'a Gemini (aistudio.google.com) ve/veya NVIDIA (build.nvidia.c
 - **Kullanım:** sağlayıcı ve model bazında istek ve token sayıları
 - **Gizlilik:** tüm verileri sil
 
+## Uyandırma
+"Hey Yaşar", "Yaşo" veya "Hey Yaşo" deyin. Üst çubuktaki nokta yeşilse ("Dinliyor") Yaşar sizi duyuyor. Kırmızı ("Duyamıyor") ise Android mikrofonu arka planda kapatmıştır: uyarı satırındaki "Düzelt"e dokunun.
+Ekran kapalıyken de dinler; konuşma yokken tanıyıcı çalışmaz, bu yüzden pil tüketimi düşüktür.
+
+## Canlı mod
+Yazı kutusunun yanındaki dalga simgesine dokunun: tam ekran sesli sohbet açılır. Kapatmak için kırmızı düğme.
+
 ## Sohbetler
+Son mesajdan 30 dakikadan fazla geçtiyse yeni bir sohbet başlar; daha kısa sürede dönerseniz kaldığınız yerden devam eder. Sol üstteki menüden eski sohbetleri arayabilir, açabilir veya uzun basıp silebilirsiniz.
 - Üstteki **+** yeni sohbet açar ("yeni sohbet" demek de olur); saat simgesi eski sohbetleri listeler. Birine dokunarak devam edebilir, çöp kutusuyla silebilirsin.
 - Yaşar aynı sohbetteki son konuşmaları hatırlar.
 

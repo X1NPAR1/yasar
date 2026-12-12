@@ -42,6 +42,13 @@ object OfflineIntentParser {
             RegexOption.IGNORE_CASE,
         )
 
+    /** Text-first order: "Ahmet'e WhatsApp'tan geliyorum yaz". The channel word is required to stay unambiguous. */
+    private val messageTextFirstRegex =
+        Regex(
+            "^(.+?)['’]?y?[aeAE]\\s+(whatsapp|wp|vatsap|sms)\\S*\\s+(.+?)\\s+(?:diye\\s+)?(?:yaz|gönder|gonder|mesaj at|at)$",
+            RegexOption.IGNORE_CASE,
+        )
+
     fun parse(raw: String): OfflineCommand? {
         val n = TurkishText.normalize(raw)
         val lower = raw.lowercase(java.util.Locale.forLanguageTag("tr")).trim().trimEnd('.', '!', '?')
@@ -52,6 +59,15 @@ object OfflineIntentParser {
             if (who.split(' ').size <= 3) {
                 val tool = if (m.groupValues[2].equals("sms", ignoreCase = true)) "send_sms" else "send_whatsapp"
                 return OfflineCommand(tool, obj("contact" to who, "text" to m.groupValues[3].trim()))
+            }
+        }
+
+        messageTextFirstRegex.find(raw.trim().trimEnd('.', '!'))?.let { m ->
+            val who = m.groupValues[1].trim()
+            val text = m.groupValues[3].trim()
+            if (who.split(' ').size <= 3 && !Regex("^(şunu|sunu|mesaj)$", RegexOption.IGNORE_CASE).matches(text)) {
+                val tool = if (m.groupValues[2].equals("sms", ignoreCase = true)) "send_sms" else "send_whatsapp"
+                return OfflineCommand(tool, obj("contact" to who, "text" to text))
             }
         }
 
@@ -86,7 +102,8 @@ object OfflineIntentParser {
             val m = Regex("(\\d{1,2})(?:[:. ](\\d{2}))?").find(lower.substringAfter("saat", lower))
             if (m != null) {
                 var h = m.groupValues[1].toInt()
-                val min = m.groupValues[2].toIntOrNull() ?: 0
+                // "7 buçuğa" = 7:30, "7 çeyrek geçe" = 7:15
+                val min = m.groupValues[2].toIntOrNull() ?: if (n.contains("bucu")) 30 else if (n.contains("ceyrek gece")) 15 else 0
                 if ((n.contains("aksam") || n.contains("ogleden sonra") || n.contains("gece")) && h in 1..11) h += 12
                 if (h in 0..23 && min in 0..59) return OfflineCommand("set_alarm", obj("hour" to h, "minute" to min))
             }

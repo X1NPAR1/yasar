@@ -19,7 +19,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
-private class MapKeys(val map: Map<ApiKeyType, String>) : KeyStore {
+internal class MapKeys(val map: Map<ApiKeyType, String>) : KeyStore {
     override fun get(type: ApiKeyType) = map[type]
 
     override fun set(

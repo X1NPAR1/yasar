@@ -50,4 +50,11 @@ class ConversationFixesTest {
         assertThat(c.args["contact"]!!.jsonPrimitive.content).isEqualTo("Kocacım")
         assertThat(c.args["text"]!!.jsonPrimitive.content).isEqualTo("Mehmet bana on lira gönder")
     }
+
+    @Test fun `offline parser handles text before the verb`() {
+        val c = OfflineIntentParser.parse("Ahmet'e WhatsApp'tan geliyorum yaz")!!
+        assertThat(c.tool).isEqualTo("send_whatsapp")
+        assertThat(c.args["contact"]!!.jsonPrimitive.content).isEqualTo("Ahmet")
+        assertThat(c.args["text"]!!.jsonPrimitive.content).isEqualTo("geliyorum")
+    }
 }

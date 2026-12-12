@@ -48,7 +48,7 @@ class YasarAccessibilityService : AccessibilityService() {
         // The system re-binds accessibility services after boot, which makes this the reliable place to bring the
         // microphone service back on Android 14+ (where BOOT_COMPLETED may not start a mic FGS).
         onConnectedHook?.invoke(this)
-        scope.launch { EmergencyStop.agentRunning.collect { showStopButton(it) } }
+        scope.launch { kotlinx.coroutines.flow.combine(EmergencyStop.agentRunning, EmergencyStop.appVisible) { r, v -> r && !v }.collect { showStopButton(it) } }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

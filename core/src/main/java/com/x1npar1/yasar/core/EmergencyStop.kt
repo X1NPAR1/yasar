@@ -20,6 +20,9 @@ object EmergencyStop {
     /** True while an agent task runs; the overlay stop button is shown only then. */
     val agentRunning: StateFlow<Boolean> = mutableAgentRunning.asStateFlow()
 
+    /** True while the main chat window is on screen; it has its own stop control, so overlays stay hidden. */
+    val appVisible = MutableStateFlow(false)
+
     fun stop(source: String) {
         mutableRequests.tryEmit(source)
     }

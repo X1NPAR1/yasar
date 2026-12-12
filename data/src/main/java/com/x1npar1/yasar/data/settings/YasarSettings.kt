@@ -31,7 +31,7 @@ data class YasarSettings(
     val onboardingDone: Boolean = false,
     // Wake & voice
     val wakeEnabled: Boolean = true,
-    val wakeSensitivity: Float = 0.6f,
+    val wakeSensitivity: Float = 0.5f,
     val wakeVariants: List<String> = DEFAULT_WAKE_VARIANTS,
     val followUpSeconds: Int = 6,
     val wakeSound: Boolean = true,
@@ -69,7 +69,7 @@ data class YasarSettings(
          * Wake detection uses a restricted Vosk grammar; "yaşar" is in the bundled Turkish vocabulary and the
          * extra variants absorb common mis-hearings. See docs/ADR/0002-wake-word.md.
          */
-        val DEFAULT_WAKE_VARIANTS = listOf("hey yaşar", "hey yaşa", "hey yaşam", "ey yaşar")
+        val DEFAULT_WAKE_VARIANTS = listOf("hey yaşar", "hey yaşo", "yaşo", "ey yaşar")
 
         val DEFAULT_BLACKLIST =
             setOf(

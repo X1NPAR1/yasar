@@ -13,11 +13,13 @@ import com.x1npar1.yasar.llm.ModelInfo
 import com.x1npar1.yasar.llm.Role
 import com.x1npar1.yasar.llm.ToolCall
 import com.x1npar1.yasar.llm.await
+import com.x1npar1.yasar.llm.sse
 import com.x1npar1.yasar.llm.classifyHttpError
 import com.x1npar1.yasar.llm.defaultHttpClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -60,7 +62,8 @@ class NvidiaNimProvider(
         model: String,
         request: LlmRequest,
     ): LlmResponse {
-        val body = buildBody(model, request).toString().toRequestBody("application/json".toMediaType())
+        val streaming = request.onTextDelta != null
+        val body = buildBody(model, request, streaming).toString().toRequestBody("application/json".toMediaType())
         val req =
             Request.Builder()
                 .url("$baseUrl/chat/completions")
@@ -68,20 +71,83 @@ class NvidiaNimProvider(
                 .header("Accept", "application/json")
                 .post(body)
                 .build()
+        if (streaming) return stream(model, req, request.onTextDelta!!)
         val res = http.await(req)
         if (res.code !in 200..299) throw classifyHttpError(res)
         return parse(model, res.body)
     }
 
+    /** OpenAI-style deltas: content pieces plus tool calls assembled by index; <think> blocks are never shown. */
+    private suspend fun stream(
+        model: String,
+        req: Request,
+        onDelta: (String) -> Unit,
+    ): LlmResponse {
+        val content = StringBuilder()
+        var shown = 0
+        val names = sortedMapOf<Int, String>()
+        val ids = mutableMapOf<Int, String>()
+        val args = mutableMapOf<Int, StringBuilder>()
+        var inTok = 0
+        var outTok = 0
+        val err =
+            http.sse(req) { data ->
+                val root = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return@sse
+                (root["usage"] as? JsonObject)?.let {
+                    inTok = it["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: inTok
+                    outTok = it["completion_tokens"]?.jsonPrimitive?.intOrNull ?: outTok
+                }
+                val delta = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("delta") as? JsonObject ?: return@sse
+                (delta["content"] as? JsonPrimitive)?.contentOrNull?.let { piece ->
+                    content.append(piece)
+                    val visible = visibleText(content.toString())
+                    if (visible.length > shown) {
+                        onDelta(visible.substring(shown))
+                        shown = visible.length
+                    }
+                }
+                (delta["tool_calls"] as? JsonArray)?.forEach { tc ->
+                    val o = tc.jsonObject
+                    val i = o["index"]?.jsonPrimitive?.intOrNull ?: 0
+                    o["id"]?.jsonPrimitive?.contentOrNull?.let { ids[i] = it }
+                    (o["function"] as? JsonObject)?.let { fn ->
+                        fn["name"]?.jsonPrimitive?.contentOrNull?.let { names[i] = it }
+                        fn["arguments"]?.jsonPrimitive?.contentOrNull?.let { args.getOrPut(i) { StringBuilder() }.append(it) }
+                    }
+                }
+            }
+        if (err != null) throw classifyHttpError(err)
+        val calls =
+            names.map { (i, name) ->
+                ToolCall(
+                    id = ids[i] ?: UUID.randomUUID().toString(),
+                    name = name,
+                    arguments = runCatching { json.parseToJsonElement(args[i]?.toString().orEmpty()).jsonObject }.getOrDefault(JsonObject(emptyMap())),
+                )
+            }
+        val text = stripThinking(content.toString()).ifBlank { null }
+        if (text == null && calls.isEmpty()) throw LlmException(LlmErrorKind.BAD_REQUEST, "NIM boş akış yanıtı")
+        return LlmResponse(text, calls, inTok, outTok, id, model)
+    }
+
+    /** Text safe to show while streaming: completed <think> blocks removed, an unfinished one hidden. */
+    private fun visibleText(s: String): String {
+        val closed = s.replace(Regex("(?s)<think>.*?</think>"), "")
+        val open = closed.indexOf("<think>")
+        return (if (open >= 0) closed.substring(0, open) else closed).trimStart()
+    }
+
     internal fun buildBody(
         model: String,
         request: LlmRequest,
+        stream: Boolean = false,
     ): JsonObject =
         buildJsonObject {
             put("model", model)
             put("temperature", request.temperature)
             put("max_tokens", request.maxOutputTokens)
-            put("stream", false)
+            put("stream", stream)
+            if (stream) put("stream_options", buildJsonObject { put("include_usage", true) })
             put("messages", JsonArray(request.messages.map(::message)))
             if (request.tools.isNotEmpty()) {
                 put(

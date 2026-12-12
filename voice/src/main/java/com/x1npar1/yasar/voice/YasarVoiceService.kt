@@ -21,6 +21,9 @@ import com.x1npar1.yasar.voice.wake.VoskWakeWordEngine
 import com.x1npar1.yasar.voice.wake.WakeHit
 import com.x1npar1.yasar.voice.wake.WakePhraseMatcher
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -30,6 +33,8 @@ import javax.inject.Inject
  * Always-on microphone foreground service (prompt §3 "Arka plan"): runs the on-device wake word engine and
  * hands the mic to the voice session after "Hey Yaşar". The persistent notification carries LISTEN and STOP.
  */
+enum class ListenState { OFF, LOADING, LISTENING, PAUSED, MIC_BLOCKED }
+
 @AndroidEntryPoint
 class YasarVoiceService : LifecycleService(), MicArbiter {
     @Inject lateinit var session: VoiceSession
@@ -64,6 +69,7 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
             }
             ACTION_TOGGLE_WAKE -> {
                 wakePaused = !wakePaused
+                if (!initialized) return START_STICKY
                 if (wakePaused) wake.stop() else resumeWake()
                 notifyUpdate()
                 return START_STICKY
@@ -88,8 +94,15 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
             return START_NOT_STICKY
         }
         session.mic = this
+        // Repeated start() calls (app, a11y hook, toggle) must not create a second recorder: init exactly once.
+        if (initialized) return START_STICKY
+        initialized = true
+        mutableState.value = ListenState.LOADING
         lifecycleScope.launch {
-            runCatching { wake.load() }.onFailure { YasarLog.e("VoiceSvc", "wake model load failed", it) }
+            runCatching { wake.load() }.onFailure {
+                YasarLog.e("VoiceSvc", "wake model load failed", it)
+                mutableState.value = ListenState.OFF
+            }
             settings.settings
                 .map { Triple(it.wakeEnabled, it.wakeVariants to it.stopWords, it.wakeSensitivity) }
                 .distinctUntilChanged()
@@ -106,20 +119,29 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
     override fun resumeWake() {
         if (!wake.isLoaded || wakePaused || !current.wakeEnabled) {
             wake.stop()
+            mutableState.value = if (wakePaused) ListenState.PAUSED else ListenState.OFF
             return
         }
-        wake.start(matcher(), includeStop = false) { hit -> if (hit == WakeHit.WAKE) session.onWake() }
+        wake.start(matcher(), includeStop = false, onMicBlocked = ::onMicBlocked) { hit -> if (hit == WakeHit.WAKE) session.onWake() }
+        if (mutableState.value != ListenState.MIC_BLOCKED) mutableState.value = ListenState.LISTENING
+    }
+
+    private fun onMicBlocked(blocked: Boolean) {
+        mutableState.value = if (blocked) ListenState.MIC_BLOCKED else ListenState.LISTENING
+        if (blocked) postStartHint(this, "Yaşar seni duyamıyor", "Android mikrofonu arka planda kapattı. Yeniden dinlemesi için dokun.")
     }
 
     override fun releaseForStt() = wake.stop()
 
     override fun listenForBargeIn(onHit: (WakeHit) -> Unit) {
         if (!wake.isLoaded) return
-        wake.start(matcher(), includeStop = true, onHit)
+        wake.start(matcher(), includeStop = true, onMicBlocked = ::onMicBlocked, onHit = onHit)
     }
 
     override fun onDestroy() {
         running = false
+        initialized = false
+        mutableState.value = ListenState.OFF
         session.mic = null
         wake.release()
         super.onDestroy()
@@ -159,6 +181,14 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
         var running = false
             private set
 
+        @Volatile
+        private var initialized = false
+
+        private val mutableState = MutableStateFlow(ListenState.OFF)
+
+        /** What the wake engine is really doing; the UI shows this instead of "service exists". */
+        val state: StateFlow<ListenState> = mutableState.asStateFlow()
+
         fun start(
             context: Context,
             action: String? = null,
@@ -176,15 +206,19 @@ class YasarVoiceService : LifecycleService(), MicArbiter {
             nm.createNotificationChannel(NotificationChannel(HINT_CHANNEL_ID, "Yaşar uyarıları", NotificationManager.IMPORTANCE_DEFAULT))
         }
 
-        private fun postStartHint(context: Context) {
+        private fun postStartHint(
+            context: Context,
+            title: String = "Yaşar'ı başlatmak için dokun",
+            text: String = "Android, mikrofonu arka planda kendiliğinden açmamıza izin vermedi.",
+        ) {
             createChannel(context)
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
             val pi = PendingIntent.getActivity(context, 7, open, PendingIntent.FLAG_IMMUTABLE)
             val n =
                 Notification.Builder(context, HINT_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_yasar)
-                    .setContentTitle("Yaşar'ı başlatmak için dokun")
-                    .setContentText("Android, mikrofonu arka planda kendiliğinden açmamıza izin vermedi.")
+                    .setContentTitle(title)
+                    .setContentText(text)
                     .setContentIntent(pi)
                     .setAutoCancel(true)
                     .build()

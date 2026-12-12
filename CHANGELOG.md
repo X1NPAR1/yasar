@@ -1,5 +1,18 @@
 # Değişiklik Günlüğü
 
+## 2.0.0 — 2026-12-13
+**Baştan tasarlanan, Gemini/ChatGPT tarzı YAŞAR.**
+- **Yeni arayüz:** sohbet ekranı (mesaj balonları, biçimli yanıtlar, akan cevap, işlem kartları, satır içi onay kartı), yandan açılan sohbet listesi (arama, Bugün/Dün/Son 7 gün grupları, uzun basınca silme), selamlama ve öneri kartlı boş ekran, tek satırlık sorun uyarısı.
+- **Canlı mod:** tam ekran sesli sohbet (Gemini Live gibi).
+- **Yeni uyandırma paneli:** başka uygulamadayken alttan açılan kompakt kart, cevabı okunacak kadar ekranda tutar, "Sohbette devam et".
+- **"Hey Yaşar", "Yaşo", "Hey Yaşo"** ile uyanır.
+- **Uyanmama hatası düzeltildi:** dinleme servisi her başlatmada mikrofonu yeniden açıp kendi kendini sağırlaştırıyordu; artık tek kayıt kaynağı var. Uygulama açıldığında mikrofon izni ön planda alınır; Android mikrofonu arka planda kapatırsa bunu algılar ve tek dokunuşla düzeltir.
+- **Kendiliğinden açılma azaltıldı:** yalnızca tamamlanmış ifadeler, kelime bazında güven eşiği; uzun bir cümlenin içinde geçen "Yaşar" uyandırmaz; 2 sn bekleme.
+- **Pil:** akıllı dinleme. Tanıyıcı sadece konuşma sesi varken çalışır, sessizlikte işlemci neredeyse boşta.
+- **Hız:** net telefon komutları (mesaj, arama, alarm, zamanlayıcı, fener, ses, medya) yapay zekaya gitmeden anında işlenir; sorulara cevap akarak gelir ve cümle cümle seslendirilir; Gemini Flash'ta "düşünme" kapalı; rehber önbelleği.
+- **Sorulara daha iyi cevap:** bilgi/sohbet sorularında doğrudan, biçimli yanıt; bilmediğini uydurmaz.
+- **Sohbet kuralı:** son mesajdan 30 dakika geçtiyse yeni sohbet, daha kısa sürede açılırsa kalınan yerden devam.
+
 ## 1.2.0 — 2026-12-12
 - **Sohbetler:** sohbet geçmişi listesi, yeni sohbet (+ düğmesi veya "yeni sohbet" demek), sohbete devam etme ve silme. Yaşar aynı sohbetteki son konuşmaları hatırlar ("ona da yaz", "az önceki" anlaşılır).
 - **Rehber:** "Kocacım'a", "anneciğime", "Ali'ye" gibi ekli ve sevgi sözcüklü hitaplar rehberde bulunur ("Kocam ❤️", "Eşim", "Annem"). Onay sorusu numarayı da okur: "Kocam, 0532 123 45 67 kişisine ... yazayım mı?". Birden fazla eşleşmede numaralarla sorar. Rehber izni yoksa bunu söyler.

@@ -111,7 +111,7 @@ class AndroidContactResolver
                 if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
                     return@withContext ContactMatch.NoPermission
                 }
-                val all = loadContacts()
+                val all = cachedContacts()
                 // User-defined nicknames ("annem", "kanka") win over name matching.
                 val aliasKey = TurkishText.normalize(query)
                 val alias = aliases.find(aliasKey) ?: aliases.find(TurkishText.normalize(query.replace(Regex("(y?[ıiuüae]|[ae]|y[ae])$"), "")))
@@ -122,6 +122,15 @@ class AndroidContactResolver
                 }
                 ContactMatcher.match(query, all)
             }
+
+        @Volatile private var cache: Pair<Long, List<Contact>>? = null
+
+        /** Reading the whole address book takes 100-500 ms on large phones; reuse it for 5 minutes. */
+        private fun cachedContacts(): List<Contact> {
+            val now = System.currentTimeMillis()
+            cache?.let { (at, list) -> if (now - at < CACHE_MS) return list }
+            return loadContacts().also { cache = now to it }
+        }
 
         private fun loadContacts(): List<Contact> {
             if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return emptyList()
@@ -140,6 +149,10 @@ class AndroidContactResolver
                 }
             }
             return out
+        }
+
+        private companion object {
+            const val CACHE_MS = 5 * 60_000L
         }
     }
 

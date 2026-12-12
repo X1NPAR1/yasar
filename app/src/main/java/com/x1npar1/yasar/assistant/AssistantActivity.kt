@@ -18,12 +18,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -71,14 +75,15 @@ class AssistantActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            YasarTheme(darkTheme = true) {
+            YasarTheme {
                 val ui by session.ui.collectAsStateWithLifecycle()
                 var shown by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { shown = true }
                 // While the agent operates other apps the panel must get out of the way; it returns for questions.
                 LaunchedEffect(ui.active, ui.state) {
                     if (!ui.active) {
-                        delay(1200)
+                        // Leave the answer on screen long enough to read, like Gemini's overlay.
+                        delay(if (session.ui.value.reply.length > 80) 9000 else 4500)
                         if (!session.ui.value.active) finish()
                     } else if (ui.state == AssistantState.ACTING) {
                         moveTaskToBack(true)
@@ -89,7 +94,10 @@ class AssistantActivity : ComponentActivity() {
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     AnimatedVisibility(shown, enter = slideInVertically { it } + fadeIn()) {
-                        Panel(ui, session)
+                        Panel(ui, session) {
+                            startActivity(android.content.Intent(this@AssistantActivity, com.x1npar1.yasar.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            finish()
+                        }
                     }
                 }
             }
@@ -106,91 +114,99 @@ class AssistantActivity : ComponentActivity() {
 private fun Panel(
     ui: SessionUi,
     session: VoiceSession,
+    onOpenChat: () -> Unit,
 ) {
+    val answer = ui.streaming.ifEmpty { ui.reply }
     Column(
         Modifier
             .fillMaxWidth()
-            .background(YasarColors.InkSurface, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+            .padding(horizontal = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp))
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
-        Box(Modifier.size(width = 40.dp, height = 4.dp).background(Color4, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.height(12.dp))
-        VoiceOrb(ui.state, ui.level, size = 132.dp)
-        Text(
-            stateLabel(ui.state),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        val heard = ui.partial.ifEmpty { ui.userText }
-        if (heard.isNotEmpty()) {
-            Text("“$heard”", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
-        }
-        if (ui.reply.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                ui.reply,
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VoiceOrb(ui.state, ui.level, size = 44.dp)
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                val heard = ui.partial.ifEmpty { ui.userText }
+                Text(
+                    heard.ifEmpty { stateLabel(ui.state) },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (heard.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                )
+                if (heard.isNotEmpty()) {
+                    Text(stateLabel(ui.state), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (ui.active) {
+                FilledTonalButton(
+                    onClick = { EmergencyStop.stop("panel") },
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = YasarColors.Danger, contentColor = androidx.compose.ui.graphics.Color.White),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.Stop, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Durdur")
+                }
+            }
         }
         if (ui.steps.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ui.steps.forEachIndexed { i, s ->
-                    val done = i < ui.steps.lastIndex || ui.state != AssistantState.ACTING
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ui.steps.takeLast(3).forEachIndexed { i, s ->
+                    val done = i < ui.steps.takeLast(3).lastIndex || ui.state != AssistantState.ACTING
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                             null,
-                            tint = if (done) YasarColors.Teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (done) YasarColors.Success else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.size(8.dp))
-                        Text(s, style = MaterialTheme.typography.bodySmall)
+                        Text(s, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
+        if (answer.isNotEmpty() && ui.confirmText == null) {
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite }) {
+                com.x1npar1.yasar.ui.chat.MarkdownText(answer)
+            }
+        }
         ui.confirmText?.let { text ->
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Column(
-                Modifier.fillMaxWidth().background(YasarColors.InkSurfaceHigh, RoundedCornerShape(20.dp)).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f), RoundedCornerShape(20.dp)).padding(16.dp),
             ) {
-                Text("Onay gerekiyor", style = MaterialTheme.typography.labelLarge, color = YasarColors.Warning)
-                Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                Text(text, style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { session.confirmFromUi(false) }) { Text("Hayır") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = { session.confirmFromUi(true) }) { Text("Evet, yap") }
+                    OutlinedButton(onClick = { session.confirmFromUi(false) }) { Text("Vazgeç") }
                 }
-                Text("Sesle de \"evet\" ya da \"hayır\" diyebilirsin.", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(6.dp))
+                Text("Sesle de \"evet\" ya da \"hayır\" diyebilirsin.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         ui.notice?.let {
             Spacer(Modifier.height(8.dp))
-            Text(it, style = MaterialTheme.typography.bodySmall, color = YasarColors.Warning)
+            Text(it, style = MaterialTheme.typography.labelMedium, color = YasarColors.Warning)
         }
-        Spacer(Modifier.height(16.dp))
-        if (ui.active) {
-            FilledTonalButton(
-                onClick = { EmergencyStop.stop("panel") },
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = YasarColors.Danger, contentColor = androidx.compose.ui.graphics.Color.White),
-            ) {
-                Icon(Icons.Default.Stop, null)
-                Spacer(Modifier.size(6.dp))
-                Text("DURDUR")
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.AssistChip(onClick = onOpenChat, label = { Text("Sohbette devam et") })
+            Spacer(Modifier.weight(1f))
+            if (!ui.active) {
+                androidx.compose.material3.IconButton(onClick = { session.onWake() }) {
+                    Icon(Icons.Default.Mic, "Tekrar konuş", tint = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
 }
-
-private val Color4 = androidx.compose.ui.graphics.Color(0x55FFFFFF)
 
 private fun stateLabel(s: AssistantState) =
     when (s) {
@@ -198,6 +214,6 @@ private fun stateLabel(s: AssistantState) =
         AssistantState.LISTENING -> "Dinliyorum…"
         AssistantState.THINKING -> "Düşünüyorum…"
         AssistantState.ACTING -> "Yapıyorum…"
-        AssistantState.SPEAKING -> "Konuşuyorum"
+        AssistantState.SPEAKING -> "Yanıtlıyorum"
         AssistantState.AWAITING_CONFIRMATION -> "Onayını bekliyorum"
     }

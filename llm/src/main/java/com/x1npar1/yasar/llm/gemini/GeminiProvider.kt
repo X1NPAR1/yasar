@@ -13,6 +13,7 @@ import com.x1npar1.yasar.llm.ModelInfo
 import com.x1npar1.yasar.llm.Role
 import com.x1npar1.yasar.llm.ToolCall
 import com.x1npar1.yasar.llm.await
+import com.x1npar1.yasar.llm.sse
 import com.x1npar1.yasar.llm.classifyHttpError
 import com.x1npar1.yasar.llm.defaultHttpClient
 import kotlinx.serialization.json.Json
@@ -72,7 +73,8 @@ class GeminiProvider(
         model: String,
         request: LlmRequest,
     ): LlmResponse {
-        val body = buildBody(request).toString().toRequestBody("application/json".toMediaType())
+        val body = buildBody(request, model).toString().toRequestBody("application/json".toMediaType())
+        request.onTextDelta?.let { onDelta -> return stream(model, body, onDelta) }
         val req =
             Request.Builder()
                 .url("$baseUrl/models/$model:generateContent")
@@ -84,7 +86,42 @@ class GeminiProvider(
         return parse(model, res.body)
     }
 
-    internal fun buildBody(request: LlmRequest): JsonObject =
+    /** streamGenerateContent: each SSE chunk is a partial response; text parts are deltas, calls arrive whole. */
+    private suspend fun stream(
+        model: String,
+        body: okhttp3.RequestBody,
+        onDelta: (String) -> Unit,
+    ): LlmResponse {
+        val req =
+            Request.Builder()
+                .url("$baseUrl/models/$model:streamGenerateContent?alt=sse")
+                .header("x-goog-api-key", key())
+                .post(body)
+                .build()
+        val text = StringBuilder()
+        val calls = mutableListOf<ToolCall>()
+        var inTok = 0
+        var outTok = 0
+        val err =
+            http.sse(req) { data ->
+                val chunk = runCatching { parse(model, data) }.getOrNull() ?: return@sse
+                chunk.text?.let {
+                    text.append(it)
+                    onDelta(it)
+                }
+                calls += chunk.toolCalls
+                if (chunk.inputTokens > 0) inTok = chunk.inputTokens
+                if (chunk.outputTokens > 0) outTok = chunk.outputTokens
+            }
+        if (err != null) throw classifyHttpError(err)
+        if (text.isEmpty() && calls.isEmpty()) throw LlmException(LlmErrorKind.BAD_REQUEST, "Gemini boş akış yanıtı")
+        return LlmResponse(text.toString().ifBlank { null }, calls, inTok, outTok, id, model)
+    }
+
+    internal fun buildBody(
+        request: LlmRequest,
+        model: String = "",
+    ): JsonObject =
         buildJsonObject {
             request.messages.firstOrNull { it.role == Role.SYSTEM }?.let { sys ->
                 put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(textPart(sys.text.orEmpty())) }) })
@@ -118,6 +155,8 @@ class GeminiProvider(
                 buildJsonObject {
                     put("temperature", request.temperature)
                     put("maxOutputTokens", request.maxOutputTokens)
+                    // Voice assistant latency: no hidden "thinking" on Flash models (2.5+ accept a zero budget).
+                    if ("flash" in model && "2.0" !in model && "1.5" !in model) put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
                 },
             )
         }

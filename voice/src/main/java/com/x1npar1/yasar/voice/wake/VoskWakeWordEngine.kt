@@ -1,6 +1,13 @@
 package com.x1npar1.yasar.voice.wake
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import com.x1npar1.yasar.core.log.YasarLog
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.vosk.LibVosk
@@ -11,6 +18,9 @@ import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.math.max
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -22,10 +32,13 @@ import kotlin.coroutines.resumeWithException
 class VoskWakeWordEngine(private val context: Context) {
     private var model: Model? = null
     private var service: SpeechService? = null
-    private var recognizer: Recognizer? = null
+    @Volatile private var worker: Thread? = null
+
+    @Volatile private var runFlag: AtomicBoolean? = null
+    private val main = Handler(Looper.getMainLooper())
 
     val isLoaded get() = model != null
-    val isListening get() = service != null
+    val isListening get() = worker?.isAlive == true
 
     suspend fun load() {
         if (model != null) return
@@ -44,58 +57,107 @@ class VoskWakeWordEngine(private val context: Context) {
     }
 
     /**
-     * Starts listening. [onHit] is invoked on the main thread. Restarting with a different matcher (e.g. to add
-     * stop phrases while the assistant speaks, for barge-in) is cheap: the model stays loaded.
+     * Starts listening on a single AudioRecord owned by this engine. Audio passes through an [EnergyGate] so the
+     * decoder only runs while someone speaks; [onHit] is delivered on the main thread. [onMicBlocked] reports when
+     * Android delivers pure silence (background "while-in-use" mic restriction) and when audio comes back.
+     * Restarting with another matcher (barge-in stop words) only swaps the recognizer thread, never leaks one.
      */
+    @SuppressLint("MissingPermission")
     fun start(
         matcher: WakePhraseMatcher,
         includeStop: Boolean,
+        onMicBlocked: (Boolean) -> Unit = {},
         onHit: (WakeHit) -> Unit,
     ) {
         val m = model ?: error("model not loaded")
         stop()
-        val rec = Recognizer(m, SAMPLE_RATE, matcher.grammar(includeStop)).apply { setWords(true) }
-        recognizer = rec
-        service =
-            SpeechService(rec, SAMPLE_RATE).also { svc ->
-                svc.startListening(
-                    object : RecognitionListener {
-                        override fun onPartialResult(hypothesis: String?) {
-                            hypothesis?.let { h -> matcher.onPartial(h).takeIf { it != WakeHit.NONE }?.let(::fire) }
+        val grammar = matcher.grammar(includeStop)
+        val running = AtomicBoolean(true)
+        runFlag = running
+        val t =
+            thread(name = "yasar-wake", priority = Thread.NORM_PRIORITY - 1) {
+                val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val rec =
+                    runCatching {
+                        AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minBuf, FRAME * 8))
+                    }.getOrNull()
+                if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+                    YasarLog.w("Wake", "AudioRecord unavailable")
+                    rec?.release()
+                    main.post { onMicBlocked(true) }
+                    return@thread
+                }
+                val recognizer = Recognizer(m, SAMPLE_RATE, grammar).apply { setWords(true) }
+                val gate = EnergyGate()
+                val preroll = ArrayDeque<ShortArray>()
+                val frame = ShortArray(FRAME)
+                var feeding = false
+                var silentFrames = 0
+                var blocked = false
+                var cooldownUntil = 0L
+                fun deliver(json: String) {
+                    if (SystemClock.elapsedRealtime() < cooldownUntil) return
+                    val hit = matcher.onResult(json)
+                    if (hit != WakeHit.NONE) {
+                        cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
+                        main.post { onHit(hit) }
+                    }
+                }
+                try {
+                    rec.startRecording()
+                    while (running.get()) {
+                        val n = rec.read(frame, 0, FRAME)
+                        if (n <= 0) continue
+                        // A silenced (blocked) mic returns exact zeros; real rooms never do for 10 s.
+                        if (EnergyGate.isSilent(frame, n)) {
+                            if (++silentFrames == BLOCKED_FRAMES && !blocked) {
+                                blocked = true
+                                main.post { onMicBlocked(true) }
+                            }
+                        } else {
+                            silentFrames = 0
+                            if (blocked) {
+                                blocked = false
+                                main.post { onMicBlocked(false) }
+                            }
                         }
-
-                        override fun onResult(hypothesis: String?) {
-                            hypothesis?.let { h -> matcher.onResult(h).takeIf { it != WakeHit.NONE }?.let(::fire) }
+                        val open = gate.process(frame, n)
+                        if (open) {
+                            if (!feeding) {
+                                feeding = true
+                                for (p in preroll) recognizer.acceptWaveForm(p, p.size)
+                                preroll.clear()
+                            }
+                            if (recognizer.acceptWaveForm(frame, n)) deliver(recognizer.result)
+                        } else {
+                            if (feeding) {
+                                feeding = false
+                                deliver(recognizer.finalResult)
+                                recognizer.reset()
+                            }
+                            preroll.addLast(frame.copyOf(n))
+                            if (preroll.size > PREROLL_FRAMES) preroll.removeFirst()
                         }
-
-                        override fun onFinalResult(hypothesis: String?) = Unit
-
-                        override fun onError(exception: Exception?) {
-                            YasarLog.w("Wake", "vosk error", exception)
-                        }
-
-                        override fun onTimeout() = Unit
-
-                        private fun fire(hit: WakeHit) {
-                            // Reset so the same utterance does not fire twice via partial + final.
-                            rec.reset()
-                            onHit(hit)
-                        }
-                    },
-                )
+                    }
+                } catch (e: Exception) {
+                    YasarLog.w("Wake", "listen loop failed", e)
+                } finally {
+                    runCatching { rec.stop() }
+                    rec.release()
+                    recognizer.close()
+                }
             }
-    }
-
-    fun pause(paused: Boolean) {
-        service?.setPause(paused)
+        worker = t
     }
 
     fun stop() {
+        runFlag?.set(false)
+        runFlag = null
+        worker?.let { if (it !== Thread.currentThread()) it.join(1500) }
+        worker = null
         service?.stop()
         service?.shutdown()
         service = null
-        recognizer?.close()
-        recognizer = null
     }
 
     /**
@@ -150,5 +212,10 @@ class VoskWakeWordEngine(private val context: Context) {
     companion object {
         const val ASSET_MODEL = "model-tr"
         const val SAMPLE_RATE = 16000f
+        private const val RATE = 16000
+        private const val FRAME = 480 // 30 ms
+        private const val PREROLL_FRAMES = 14 // ~420 ms of audio before the gate opened
+        private const val BLOCKED_FRAMES = 333 // ~10 s of exact zeros
+        private const val COOLDOWN_MS = 2000L
     }
 }

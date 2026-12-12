@@ -1,6 +1,9 @@
 package com.x1npar1.yasar.llm
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -47,6 +50,40 @@ internal suspend fun OkHttpClient.await(request: Request): HttpResult =
                 }
             },
         )
+    }
+
+/**
+ * Server-sent events: calls [onData] with each `data:` payload as it arrives. Returns null on success, or the
+ * error [HttpResult] (status + body) so callers can classify it exactly like a non-streaming call.
+ */
+internal suspend fun OkHttpClient.sse(
+    request: Request,
+    onData: (String) -> Unit,
+): HttpResult? =
+    withContext(Dispatchers.IO) {
+        val call = newCall(request)
+        val job = coroutineContext[Job]
+        val handle = job?.invokeOnCompletion { if (job.isCancelled) call.cancel() }
+        try {
+            call.execute().use { res ->
+                if (res.code !in 200..299) return@withContext HttpResult(res.code, res.body?.string().orEmpty(), parseRetryAfter(res.header("Retry-After")))
+                val source = res.body?.source() ?: return@withContext null
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.startsWith("data:")) {
+                        val data = line.removePrefix("data:").trim()
+                        if (data == "[DONE]") break
+                        if (data.isNotEmpty()) onData(data)
+                    }
+                }
+                null
+            }
+        } catch (e: IOException) {
+            val kind = if (e is InterruptedIOException) LlmErrorKind.TIMEOUT else LlmErrorKind.NETWORK
+            throw LlmException(kind, e.message ?: kind.name, cause = e)
+        } finally {
+            handle?.dispose()
+        }
     }
 
 internal fun parseRetryAfter(value: String?): Long? = value?.trim()?.toLongOrNull()?.times(1000)

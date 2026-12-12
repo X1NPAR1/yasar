@@ -34,17 +34,28 @@ object YasarColors {
     val Warning = Color(0xFFF5A524)
 }
 
+// Neutral canvas like the big assistant apps; the brand violet is only an accent.
 private val DarkScheme =
     darkColorScheme(
-        primary = YasarColors.Violet,
-        onPrimary = Color.White,
+        primary = Color(0xFFB4A7FF),
+        onPrimary = Color(0xFF1B1340),
+        primaryContainer = Color(0xFF3A2F7A),
+        onPrimaryContainer = Color(0xFFE6E0FF),
         secondary = YasarColors.Coral,
         tertiary = YasarColors.Teal,
-        background = YasarColors.Ink,
-        surface = YasarColors.InkSurface,
-        surfaceVariant = YasarColors.InkSurfaceHigh,
-        surfaceContainer = YasarColors.InkSurface,
-        surfaceContainerHigh = YasarColors.InkSurfaceHigh,
+        background = Color(0xFF131314),
+        onBackground = Color(0xFFE3E3E3),
+        surface = Color(0xFF131314),
+        onSurface = Color(0xFFE3E3E3),
+        surfaceVariant = Color(0xFF282A2C),
+        onSurfaceVariant = Color(0xFFB0B3B8),
+        surfaceContainerLowest = Color(0xFF0E0E0F),
+        surfaceContainerLow = Color(0xFF1B1B1D),
+        surfaceContainer = Color(0xFF1E1F20),
+        surfaceContainerHigh = Color(0xFF282A2C),
+        surfaceContainerHighest = Color(0xFF333537),
+        outline = Color(0xFF444746),
+        outlineVariant = Color(0xFF333537),
         error = YasarColors.Danger,
     )
 
@@ -52,12 +63,23 @@ private val LightScheme =
     lightColorScheme(
         primary = YasarColors.Indigo,
         onPrimary = Color.White,
+        primaryContainer = Color(0xFFE8E5FF),
+        onPrimaryContainer = Color(0xFF1B1340),
         secondary = YasarColors.Coral,
         tertiary = YasarColors.Teal,
-        background = YasarColors.Paper,
-        surface = YasarColors.PaperSurface,
-        surfaceVariant = YasarColors.PaperSurfaceHigh,
-        surfaceContainer = YasarColors.PaperSurfaceHigh,
+        background = Color.White,
+        onBackground = Color(0xFF1F1F1F),
+        surface = Color.White,
+        onSurface = Color(0xFF1F1F1F),
+        surfaceVariant = Color(0xFFF0F4F9),
+        onSurfaceVariant = Color(0xFF5F6368),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFF8FAFD),
+        surfaceContainer = Color(0xFFF0F4F9),
+        surfaceContainerHigh = Color(0xFFE9EEF6),
+        surfaceContainerHighest = Color(0xFFDDE3EA),
+        outline = Color(0xFFC4C7C5),
+        outlineVariant = Color(0xFFE1E3E1),
         error = YasarColors.Danger,
     )
 
@@ -76,7 +98,9 @@ val YasarTypography =
         displaySmall = base.displaySmall.copy(fontWeight = FontWeight.SemiBold),
         headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
         titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        bodyLarge = base.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
+        bodyLarge = base.bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Medium),
     )
 
 @Composable

@@ -33,6 +33,8 @@ data class LlmRequest(
     val tools: List<ToolSpec> = emptyList(),
     val temperature: Double = 0.2,
     val maxOutputTokens: Int = 1024,
+    /** When set, providers stream and report visible answer text as it arrives (tool calls are still collected). */
+    val onTextDelta: ((String) -> Unit)? = null,
 ) {
     val needsVision: Boolean get() = messages.any { it.imagePngBase64 != null }
     val needsTools: Boolean get() = tools.isNotEmpty()

@@ -41,6 +41,12 @@ sealed interface AgentEvent {
     data class Confirming(val text: String) : AgentEvent
 
     data class Offline(val reason: String) : AgentEvent
+
+    /** A piece of the model's answer text as it streams in. */
+    data class Delta(val text: String) : AgentEvent
+
+    /** The streamed text so far turned out to be a step, not the answer: discard it. */
+    data object DeltaReset : AgentEvent
 }
 
 data class AgentOutcome(
@@ -91,6 +97,18 @@ class AgentLoop(
         var tokensIn = 0
         var tokensOut = 0
         var vision = false
+        // Fast path: unambiguous one-step phone commands skip the LLM round trip entirely (Gemini-like latency).
+        // They run through the very same execute() pipeline, so resolution, confirmation and safety are unchanged.
+        fastPath(command)?.let { cmd ->
+            onEvent(AgentEvent.Step(1, describe(ToolCall("fast", cmd.tool, cmd.args))))
+            calls += cmd.tool
+            val exec = execute(ToolCall(UUID.randomUUID().toString(), cmd.tool, cmd.args), user, settings, null, utterances) { onEvent(it) }
+            onEvent(AgentEvent.ToolRan(cmd.tool, exec.result.ok, exec.result.message))
+            exec.result.sideEffect?.let { risky += cmd.tool to exec.confirmed }
+            val msg = if (exec.declined) "Tamam, vazgeçtim." else exec.result.message
+            user.say(msg)
+            return AgentOutcome(exec.result.ok, msg, 1, calls, risky, 0, 0, false)
+        }
         var screen: ScreenState? = if (device.isReady) runCatching { device.screen() }.getOrNull() else null
 
         val messages = mutableListOf<ChatMessage>()
@@ -112,7 +130,10 @@ class AgentLoop(
             val wantsVision = messages.lastOrNull()?.imagePngBase64 != null
             var response =
                 try {
-                    model.complete(LlmRequest(messages.toList(), registry.specs()), if (screen == null && step == 1) TaskKind.CHAT else TaskKind.AUTOMATION)
+                    model.complete(
+                        LlmRequest(messages.toList(), registry.specs(), onTextDelta = { onEvent(AgentEvent.Delta(it)) }),
+                        if (screen == null && step == 1) TaskKind.CHAT else TaskKind.AUTOMATION,
+                    )
                 } catch (e: AllProvidersExhaustedException) {
                     YasarLog.w("Agent", "LLM unavailable, offline mode: ${e.message}")
                     onEvent(AgentEvent.Offline(e.message ?: ""))
@@ -127,6 +148,7 @@ class AgentLoop(
             tokensIn += response.inputTokens
             tokensOut += response.outputTokens
 
+            if (response.toolCalls.isNotEmpty()) onEvent(AgentEvent.DeltaReset)
             if (response.toolCalls.isEmpty()) {
                 val recovered = TextToolCallParser.parse(response.text, registry.names())
                 if (recovered.isNotEmpty()) {
@@ -298,6 +320,21 @@ class AgentLoop(
         return AgentOutcome(exec.result.ok, msg, step, calls, risky, 0, 0, false)
     }
 
+    /** Returns a parsed command only when the whole utterance is a single, self-contained phone action. */
+    private fun fastPath(command: String): com.x1npar1.yasar.agent.offline.OfflineCommand? {
+        val c = command.trim()
+        val lower = c.lowercase(Locale.forLanguageTag("tr"))
+        // Multi-step requests and references to earlier turns need the model.
+        if (Regex("(,|\bve sonra\b|\bsonra\b|\bardından\b|\bona\b|\bonu\b|\baynısını\b|\baz önce)").containsMatchIn(lower)) return null
+        val cmd = OfflineIntentParser.parse(c) ?: return null
+        return when (cmd.tool) {
+            in FAST_TOOLS -> cmd
+            // System toggles and generic "bank app" requests go to the model (settings panel tool, safety review).
+            "open_app" -> cmd.takeIf { c.split(' ').size <= 3 && !Regex("ayar|wi-?fi|bluetooth|konum|veri|uçak|parlaklık|banka|uygulama").containsMatchIn(lower) }
+            else -> null
+        }
+    }
+
     private fun observation(s: ScreenState): String =
         buildString {
             append(s.render().let { InjectionGuard.fence("screen", it) })
@@ -327,7 +364,7 @@ class AgentLoop(
         val length =
             when (s.responseLength) {
                 ResponseLength.SHORT -> "Cevapların çok kısa olsun: genelde tek cümle."
-                ResponseLength.NORMAL -> "Cevapların kısa olsun: en fazla 2-3 cümle."
+                ResponseLength.NORMAL -> "Komutlarda 1 cümle yeter. Sorularda önce 1-2 cümlelik net cevap ver; gerekiyorsa en fazla 4-5 kısa madde ekle."
                 ResponseLength.DETAILED -> "Gerektiğinde ayrıntılı açıkla ama sesli okunacağını unutma."
             }
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy EEEE HH:mm", Locale.forLanguageTag("tr")))
@@ -362,7 +399,9 @@ class AgentLoop(
     }
 
     private companion object {
-        const val HISTORY_TURNS = 3
+        val FAST_TOOLS =
+            setOf("send_whatsapp", "send_sms", "call_contact", "set_alarm", "set_timer", "flashlight", "set_volume", "media_control", "save_screenshot")
+        const val HISTORY_TURNS = 6
         const val MAX_REPEATS = 2
         const val MAX_CLARIFY = 3
     }

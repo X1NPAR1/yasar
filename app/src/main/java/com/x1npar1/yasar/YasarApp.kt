@@ -39,7 +39,8 @@ class YasarApp : Application() {
         ApiKeyType.entries.forEach { keys.get(it) }
 
         session.showUi = {
-            startActivity(Intent(this, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            // The chat window already shows the turn; the overlay is only for wakes from other apps.
+            if (!com.x1npar1.yasar.core.EmergencyStop.appVisible.value) startActivity(Intent(this, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         }
         YasarAccessibilityService.onConnectedHook = { ctx ->
             appScope.launch {
